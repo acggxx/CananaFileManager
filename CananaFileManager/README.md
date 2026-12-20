@@ -1,8 +1,8 @@
-# CananaFileManager（CFM 纯中文独立版 · 1.0.4）
+# CananaFileManager（CFM 纯中文独立版 · 1.0.5）
 
 给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。跑在 BananaOS 上（Anbernic RG DS / RG DS Plus，RK3568），任何带 `python3` 的 Linux 也都能跑。
 
-本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.4，基于主线 2.6）。
+本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.5，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
 - **两个根**：卡1 `/data` 和 卡2 `/run/sd2`（插着才显示）
@@ -46,7 +46,7 @@
 ### 商店管理
 
 - 页头「🛒 商店管理」（在「🎮 游戏管理」右侧）进入，分「🌐 在线商店 / 📦 本地应用」两个标签
-- **在线商店**：读取 BananaLinux 仓库（zjz1012/BananaLinux）`store/catalog.json` 的全部应用，显示图标、简介、开发者、分类、已装 / 最新版本与状态；支持搜索、状态筛选、详情与截图
+- **在线商店**：读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）`store/catalog.json` 的全部应用，显示图标、简介、开发者、分类、已装 / 最新版本与状态；支持搜索、状态筛选、详情与截图
 - **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），不通再直连；弹窗显示进度条、已下载 / 总大小、百分比、实时速度与来源；下载中弹窗右下角有「✕ 取消下载」按钮（刷新目录时为「✕ 取消刷新」），立即停止下载并清理 `.part` 与临时目录；pinned 直链应用也会先经镜像下载并校验大小与 sha256
 - **安装 / 更新 / 卸载**：交给 BananaOS 自带的 `rocknixds-store` 执行（与掌机 Store 的下载、sha256 校验、文件布局、磁贴与菜单条目完全一致）；后台任务弹窗实时显示中文步骤，失败给出中文原因；下载 / 刷新阶段可随时取消，安装包下完后不可取消；右上角「🔄 刷新商店目录」刷新目录与最新版本
 - **本地应用**：查看已安装商店应用的版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；`/data/store/apps` 里未收录的本地目录可连同磁贴、菜单条目与图片一起删除（正在运行的 CananaFileManager 自身受保护）
@@ -69,7 +69,7 @@
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.4.tar.gz -C /data
+tar xzf CananaFileManager-1.0.5.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -83,7 +83,7 @@ sh stop.sh
 python3 CananaFileManager.py    # 或者前台直接跑
 ```
 
-**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.4` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
+**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.5` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
 
 ## 使用
 
@@ -134,6 +134,8 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 能做的提速只有**连 5 GHz**（约 +25–80%）：Settings → Network 里选带 `-5G` 后缀的 SSID，或往 `/data/banana/wifi.conf` 追加 `network={ssid="你的5G" psk="密码" priority=7}`。
 
 ## 更新记录
+
+- **1.0.5**（CFM 纯中文独立版）— 商店目录来源改为 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）：网页商店、图标与截图（按目录里的相对路径从该分支 raw 地址读取）、以及「刷新商店目录」交给商店管理器拉取目录时（`RNDS_STORE_CATALOG`）都指向该分支，不再读取上游 `Bananalinux/BananaLinux` 的 `main`；商店管理页说明里的仓库名也改为指向该分支的链接。
 
 - **1.0.4**（CFM 纯中文独立版）— 商店任务新增「✕ 取消下载」按钮：安装包下载中（含刷新商店目录时的「✕ 取消刷新」）可在任务弹窗右下角随时取消，立即结束 curl / 商店管理器进程组并清理 `.part` 与临时下载目录，已安装应用和卡上文件不受影响；下载完成进入安装 / 写入菜单阶段后按钮隐藏、接口拒绝取消，避免装到一半。同时修复商店管理器自己下载时进度监视线程 `_PkgWatcher` 属性名冲突导致任务出错的问题。
 

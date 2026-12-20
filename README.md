@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.4**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.5**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -20,7 +20,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **双存储卡**：卡1 `/data`、卡2 `/run/sd2`（插卡才显示），顶层随意切换并保留当前目录
 - **文件管理**：浏览 / 下载 / 多选上传 / 上传文件夹 / 拖拽上传 / 新建 / 重命名 / 删除 / 递归搜索 / 排序 / 多选批量（ZIP、复制、移动、删除）/ 整目录流式 ZIP64 下载 / 机内复制移动粘贴
 - **游戏管理**：22 平台 ROM 识别与封面刮削、本地 ROM 对比与「掌机已有 ROM」两种模式、多文件夹选择、子文件夹勾选弹窗、拖入多文件夹、手动封面、列表 / 封面墙、封面大小切换
-- **商店管理**：在线读取 BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）
+- **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
 - **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（临时接管 `/run/banana/transfer.pid` 与 `game.pid`，合盖也不断连）、下屏署名「Power by acggxx」
@@ -70,7 +70,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 ## 商店管理
 
-页头「🛒 商店管理」进入（在「🎮 游戏管理」右侧）。在线商店列出 BananaLinux 仓库 `store/catalog.json` 里的全部商店应用：图标、简介、开发者、分类、已装 / 最新版本与状态，支持搜索与状态筛选；「本地应用」列出已安装的商店应用与 `/data/store/apps` 里未收录的本地目录。安装 / 更新 / 卸载交给 BananaOS 自带的商店管理器（`rocknixds-store`）执行，下载地址、sha256 校验、文件布局与掌机菜单磁贴的写入方式与掌机上的 Store 一致。
+页头「🛒 商店管理」进入（在「🎮 游戏管理」右侧）。在线商店列出 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支 `store/catalog.json` 里的全部商店应用：图标、简介、开发者、分类、已装 / 最新版本与状态，支持搜索与状态筛选；「本地应用」列出已安装的商店应用与 `/data/store/apps` 里未收录的本地目录。安装 / 更新 / 卸载交给 BananaOS 自带的商店管理器（`rocknixds-store`）执行，下载地址、sha256 校验、文件布局与掌机菜单磁贴的写入方式与掌机上的 Store 一致。
 
 - **在线商店**：应用卡片显示已装 / 最新版本，可安装、更新、卸载、查看详情与截图；右上角「🔄 刷新商店目录」联网刷新目录与最新版本
 - **本地应用**：查看已安装应用版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；未收录的本地目录会连同磁贴、菜单条目与图片一起清掉
@@ -127,7 +127,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.4.tar.gz -C /data
+tar xzf CananaFileManager-1.0.5.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -144,7 +144,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.4
+python3 tools/make-local-package.py 1.0.5
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -152,10 +152,10 @@ python3 tools/make-local-package.py 1.0.4
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.4
+python3 tools/make-store-package.py 1.0.5
 ```
 
-输出 `dist/CananaFileManager-1.0.4-aarch64.zip`：服务器 + `library.py` + `store.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.5-aarch64.zip`：服务器 + `library.py` + `store.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -166,7 +166,7 @@ python3 tools/make-store-package.py 1.0.4
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.4`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.5`
 
 ## 安全
 
@@ -213,6 +213,8 @@ docs/screenshots/           中文界面截图
 ```
 
 ## 更新记录
+
+- **1.0.5**（CFM 纯中文独立版）— 商店目录来源改为 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）：网页商店、图标与截图（按目录里的相对路径从该分支 raw 地址读取）、以及「刷新商店目录」交给商店管理器拉取目录时（`RNDS_STORE_CATALOG`）都指向该分支，不再读取上游 `Bananalinux/BananaLinux` 的 `main`；商店管理页说明里的仓库名也改为指向该分支的链接。
 
 - **1.0.4**（CFM 纯中文独立版）— 商店任务新增「✕ 取消下载」按钮：安装包下载中（含刷新商店目录时的「✕ 取消刷新」）可在任务弹窗右下角随时取消，立即结束 curl / 商店管理器进程组并清理 `.part` 与临时下载目录，已安装应用和卡上文件不受影响；下载完成进入安装 / 写入菜单阶段后按钮隐藏、接口拒绝取消，避免装到一半。同时修复商店管理器自己下载时进度监视线程 `_PkgWatcher` 属性名冲突导致任务出错的问题。
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """商店管理（BananaOS 商店应用管理）—— CananaFileManager 网页端模块。
 
-在线目录来自 BananaLinux 仓库（zjz1012/BananaLinux）的 store/catalog.json，安装 / 更新 /
+在线目录来自 BananaLinux 仓库 zjz1012/BananaLinux 的 china-edition 分支（store/catalog.json，
+https://github.com/zjz1012/BananaLinux/tree/china-edition），安装 / 更新 /
 卸载与刷新目录交给 BananaOS 自带的商店管理器（/usr/share/banana/apps/store/rocknixds-store，
 RNDS_STORE_PLATFORM=banana），所以校验、布局与掌机菜单里的 Store 完全一致。
 安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再直连，下载期间实时汇报
@@ -45,7 +46,9 @@ MEDIA_DIR = os.path.join(STORE_DATA, "media")
 CATALOG_CACHE = os.path.join(STORE_DATA, "catalog.json")
 LATEST_CACHE = os.path.join(STORE_DATA, "latest.json")
 PACKAGED_CATALOG = "/usr/share/banana/apps/store/catalog.json"
-DEFAULT_CATALOG_URL = "https://raw.githubusercontent.com/Bananalinux/BananaLinux/main/store/catalog.json"
+STORE_CATALOG_PAGE = "https://github.com/zjz1012/BananaLinux/tree/china-edition"
+DEFAULT_CATALOG_URL = os.environ.get("CFM_STORE_CATALOG_URL") or (
+    "https://raw.githubusercontent.com/zjz1012/BananaLinux/china-edition/store/catalog.json")
 RAW_BASE = os.environ.get("CFM_STORE_RAW") or DEFAULT_CATALOG_URL.rsplit("/", 1)[0]
 API_TEMPLATE = os.environ.get("CFM_STORE_API") or "https://api.github.com/repos/{repo}/releases?per_page=100"
 DOWNLOAD_TEMPLATE = os.environ.get("CFM_STORE_DOWNLOAD") or "https://github.com/{repo}/releases/download/{tag}/{asset}"
@@ -112,6 +115,7 @@ def _find_cli():
 def _cli_env(extra=None):
     e = dict(os.environ)
     e["RNDS_STORE_PLATFORM"] = "banana"
+    e["RNDS_STORE_CATALOG"] = DEFAULT_CATALOG_URL
     e["PYTHONIOENCODING"] = "utf-8"
     e["PYTHONUNBUFFERED"] = "1"
     if extra:
@@ -217,7 +221,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.4"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.5"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -227,7 +231,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
         except Exception:
             pass
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.4"})
+        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.5"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read(limit + 1)
             return data if len(data) <= limit else None
@@ -825,7 +829,7 @@ def _curl_download(url, dest, total, source, timeout=1800, cancel_evt=None):
     except OSError:
         pass
     cmd = ["curl", "-fSL", "--connect-timeout", "6", "--speed-time", "25", "--speed-limit", "2048",
-           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.4", "-o", tmp, url]
+           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.5", "-o", tmp, url]
     kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if os.name == "posix":
         kw["start_new_session"] = True
@@ -1577,7 +1581,7 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 <div class="card hero">
  <div>
   <h2>🛒 商店管理</h2>
-  <div class="hint">管理掌机上的商店应用；在线目录来自 BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录。安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再走直连，下载时实时显示进度与速度；校验与安装交给掌机自带的商店管理器完成。</div>
+  <div class="hint">管理掌机上的商店应用；在线目录来自 BananaLinux 仓库 <a href="https://github.com/zjz1012/BananaLinux/tree/china-edition" target="_blank" rel="noopener">zjz1012/BananaLinux · china-edition</a> 的商店应用目录。安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再走直连，下载时实时显示进度与速度；校验与安装交给掌机自带的商店管理器完成。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -1950,7 +1954,7 @@ function renderJob(){
  if(!JOB) return;
  var j=JOB;
  $('jobTitle').textContent=jobTitle(j);
- $('jobApp').textContent=j.action==='refresh'?'在线目录：BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录':((j.app?'应用 ID：'+j.app:''));
+ $('jobApp').textContent=j.action==='refresh'?'在线目录：BananaLinux 仓库 china-edition 分支（zjz1012/BananaLinux）的商店应用目录':((j.app?'应用 ID：'+j.app:''));
  renderDl(j);
  var steps='';
  if(j.steps&&j.steps.length){

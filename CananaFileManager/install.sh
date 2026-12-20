@@ -1,6 +1,6 @@
 #!/bin/sh
 # CananaFileManager 一键安装（在掌机上以 root 运行）
-#   tar xzf CananaFileManager-1.0.4.tar.gz -C /data
+#   tar xzf CananaFileManager-1.0.5.tar.gz -C /data
 #   sh /data/CananaFileManager/install.sh
 # 会自动安装到 /data/CananaFileManager、装好 Ports 入口和图标、然后启动服务。
 set -e
