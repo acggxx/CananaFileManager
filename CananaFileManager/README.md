@@ -1,12 +1,12 @@
-# CananaFileManager（CFM 纯中文独立版 · 1.0.6）
+# CananaFileManager（CFM 纯中文独立版 · 1.0.7）
 
 给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。跑在 BananaOS 上（Anbernic RG DS / RG DS Plus，RK3568），任何带 `python3` 的 Linux 也都能跑。
 
-本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.6，基于主线 2.6）。
+本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.7，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
 - **两个根**：卡1 `/data` 和 卡2 `/run/sd2`（插着才显示）
-- 分片上传断点续传 · 机内复制 / 移动 · 文件名搜索 · 整目录流式 ZIP64 · 深色主题 · 触屏卡片界面 · 一键备份 / 导入配置 · 游戏管理 · 商店管理
+- 分片上传断点续传 · 机内复制 / 移动 · 文件名搜索 · 整目录流式 ZIP64 · 深色主题 · 触屏卡片界面 · 一键备份 / 导入配置 · 游戏管理 · 商店管理 · 主题管理
 
 ---
 
@@ -69,7 +69,7 @@
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.6.tar.gz -C /data
+tar xzf CananaFileManager-1.0.7.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -83,7 +83,7 @@ sh stop.sh
 python3 CananaFileManager.py    # 或者前台直接跑
 ```
 
-**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.6` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
+**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.7` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
 
 ## 使用
 
@@ -136,6 +136,7 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 ## 更新记录
 
 - **1.0.6**（CFM 纯中文独立版）— 新增「🎨 主题管理」：在线读取 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）的 `index.json`，按配色 / 布局分类、可搜索，显示预览图、作者、版本与大小；一键下载主题 ZIP 到本应用 `data/theme` 主题库（没有会自动新建，校验大小与 sha256，镜像 / 直连自动回退）；支持「📥 导入本地主题」把本地 ZIP 上传到主题库、删除主题包；「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 `banana/themes/`（`/data/banana/themes/`）覆盖同名文件，并把 `/data/banana/settings.conf` 的 `theme` 写成 `user:<入口名>`；「♻ 恢复默认」删除本页解压过的文件并把主题设置还原为默认（dark）。同时修复防休眠按钮只在文件管理页显示：游戏管理、商店管理、主题管理页头也加上「☕ 防休眠」按钮，与文件管理页共享开关状态与 10 分钟无操作自动关。
+- **1.0.7**（CFM 纯中文独立版）— 主题管理新增「默认主题」保护：默认主题 Banana Dusk 随应用打包（`CananaFileManager/default-theme/`），打开主题管理 / 读取主题库时自动预置到 `data/theme`（缺少会自动补回，下载列表也不会重复下载它）；本地主题库里默认主题带「🔒 默认主题」标记，不再显示「删除」按钮（改为灰掉的「🔒 不可删除」），`/api/themes/delete` 也会拒绝删除默认主题（返回“默认主题不能删除”）；「恢复默认」只撤回解压到 `banana/themes/` 的文件，不会删主题库里的默认主题。自己下载或导入的其他主题照常可以删除。同时修复主题管理页在深色模式下打开会被强制切回浅色的问题（页面初始化误调用了主题切换）。
 
 - **1.0.5**（CFM 纯中文独立版）— 商店目录来源改为 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）：网页商店、图标与截图（按目录里的相对路径从该分支 raw 地址读取）、以及「刷新商店目录」交给商店管理器拉取目录时（`RNDS_STORE_CATALOG`）都指向该分支，不再读取上游 `Bananalinux/BananaLinux` 的 `main`；商店管理页说明里的仓库名也改为指向该分支的链接。
 

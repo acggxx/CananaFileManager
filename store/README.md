@@ -56,7 +56,7 @@ sh stop.sh                # 停止服务
 ## 版本说明
 
 CananaFileManager 是纯中文独立版本：界面、文档、说明都只有中文，图标文字为 CFM，
-版本号从 1.0.0 起算（当前 1.0.6，基于主线 2.6），1.0.1 起带「🛒 商店管理」，1.0.6 起带「🎨 主题管理」。
+版本号从 1.0.0 起算（当前 1.0.7，基于主线 2.6），1.0.1 起带「🛒 商店管理」，1.0.6 起带「🎨 主题管理」，1.0.7 起默认主题 Banana Dusk 随应用预置且不可删除。
 在线商店目录来自 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支
 （<https://github.com/zjz1012/BananaLinux/tree/china-edition>）。
 完整功能说明见

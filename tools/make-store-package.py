@@ -40,6 +40,12 @@ FILES = [
     ("CananaFileManager/cert/cert.pem", PKG + "/cert/cert.pem", 0o644),
     ("CananaFileManager/cert/key.pem", PKG + "/cert/key.pem", 0o600),
 ]
+# The default theme travels with the app: themes.py puts it into data/theme on
+# first run and keeps it there (it cannot be deleted from the theme library).
+for f in sorted(os.listdir(os.path.join(ROOT_DIR, "CananaFileManager", "default-theme"))):
+    if f.lower().endswith(".zip"):
+        FILES.append(("CananaFileManager/default-theme/" + f, PKG + "/default-theme/" + f, 0o644))
+
 # The bundled PySDL2 (pure Python, system libSDL2 is on the image) goes along
 # so the Store's copy has its own menu even without PortMaster installed.
 for dp, _, fs in os.walk(os.path.join(ROOT_DIR, "CananaFileManager", "libs", "sdl2")):

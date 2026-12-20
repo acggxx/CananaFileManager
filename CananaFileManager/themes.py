@@ -8,6 +8,8 @@ banana/themes/（/data/banana/themes/）覆盖同名文件，并把当前主题�
 /data/banana/settings.conf 的 theme = user:<入口名>；「恢复默认」删除由本页解压的
 文件并把 theme 还原为应用前的值（默认 dark）。
 「导入本地主题」可把浏览器本地的主题 ZIP 上传到 data/theme 主题库。
+默认主题 Banana Dusk 随应用打包（default-theme/），启动 / 读取主题库时自动放回
+data/theme；默认主题不可删除（页面不提供删除按钮，接口也会拒绝，恢复默认也不删它）。
 
 页面：
   /themes?root=...           主题管理页（在线主题 + 主题库 + 导入 + 恢复默认）
@@ -44,18 +46,75 @@ SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 THEME_DEST = os.environ.get("CFM_THEME_DEST") or "/data/banana/themes"
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.6"
+UA = "CananaFileManager/1.0.7"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
 MIRRORS = [u.strip() for u in (os.environ.get("CFM_THEME_MIRRORS") if os.environ.get("CFM_THEME_MIRRORS") is not None else "https://gh-proxy.com/,https://ghfast.top/").split(",") if u.strip()]
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# 默认主题：随应用打包的 Banana Dusk（default-theme/），自动预置进 data/theme 主题库，不可删除
+DEFAULT_THEME_ID = "banana-dusk"
+DEFAULT_THEME_ENTRY = "banana-dusk.json"
+DEFAULT_THEME_FILE = "banana-dusk-1.0.0-58ab6609edaf.zip"
+BUNDLED_THEME = os.path.join(SELF_DIR, "default-theme", DEFAULT_THEME_FILE)
 
 
 # ---------- 基础工具 ----------
 def _ensure_dirs():
     os.makedirs(LIB_DIR, exist_ok=True)
     os.makedirs(CACHE_DIR, exist_ok=True)
+    _ensure_default_theme()
+
+
+def _is_default_meta(meta):
+    """主题元数据是否属于默认主题（按入口 JSON 名 / 主题 id 判断，网站换版本文件名也能认出）。"""
+    return bool(meta) and (meta.get("id") == DEFAULT_THEME_ID or meta.get("entry") == DEFAULT_THEME_ENTRY)
+
+
+def _is_default_theme(path):
+    if not path or not os.path.isfile(path):
+        return False
+    if os.path.basename(path) == DEFAULT_THEME_FILE:
+        return True
+    return _is_default_meta(_theme_meta_from_zip(path))
+
+
+def _find_default_theme():
+    """主题库里已有的默认主题 ZIP 路径；没有返回空字符串。"""
+    p = os.path.join(LIB_DIR, DEFAULT_THEME_FILE)
+    if os.path.isfile(p):
+        return p
+    try:
+        names = sorted(n for n in os.listdir(LIB_DIR)
+                       if n.lower().endswith(".zip") and not n.startswith(".") and os.path.isfile(os.path.join(LIB_DIR, n)))
+    except OSError:
+        names = []
+    for n in names:
+        q = os.path.join(LIB_DIR, n)
+        if _is_default_meta(_theme_meta_from_zip(q)):
+            return q
+    return ""
+
+
+def _ensure_default_theme():
+    """默认主题随应用打包；主题库里没有时自动放回去（放在 data/theme 里，与其他主题一样可被应用）。"""
+    have = _find_default_theme()
+    if have:
+        return have
+    if not os.path.isfile(BUNDLED_THEME):
+        return ""
+    dst = os.path.join(LIB_DIR, DEFAULT_THEME_FILE)
+    tmp = dst + ".part-%d" % os.getpid()
+    try:
+        shutil.copyfile(BUNDLED_THEME, tmp)
+        os.replace(tmp, dst)
+        return dst
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return ""
 
 
 def _site_base():
@@ -386,7 +445,10 @@ def _local_list():
         it["description"] = ix["description"] if ix else ""
         it["type"] = it.get("type") or (ix["type"] if ix else "")
         it["applied"] = bool(active and active.get("zip") == n)
+        it["default"] = bool(_is_default_meta(meta)) or n == DEFAULT_THEME_FILE
+        it["removable"] = not it["default"]
         out.append(it)
+    out.sort(key=lambda x: (0 if x.get("default") else 1, x["file"].lower()))
     return out, m
 
 
@@ -410,6 +472,11 @@ def download_theme(theme_id):
     t = next((x for x in themes if x["id"] == theme_id), None)
     if not t:
         return {"ok": False, "error": "在线索引里没有这个主题：%s" % theme_id}
+    if t.get("id") == DEFAULT_THEME_ID or str(t.get("entry") or "") == DEFAULT_THEME_ENTRY:
+        # 默认主题随应用预置，始终在主题库里，不重复下载
+        have = _ensure_default_theme()
+        if have:
+            return {"ok": True, "already": True, "file": os.path.basename(have), "theme": t}
     final = os.path.join(LIB_DIR, _safe_lib_name(t.get("zip") or (t["id"] + ".zip")))
     size = t.get("size") or 0
     sha = (t.get("sha256") or "").lower()
@@ -489,6 +556,8 @@ def delete_local(file):
     p = _lib_path(file)
     if not p:
         return {"ok": False, "error": "主题库里没有这个文件"}
+    if _is_default_theme(p):
+        return {"ok": False, "error": "默认主题不能删除（默认主题随应用预置，始终保留在主题库里）"}
     try:
         os.remove(p)
     except OSError as e:
@@ -739,6 +808,8 @@ h3{font-size:14px;margin:0 0 8px;color:var(--accent)}
 .chip{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:3px 9px;font-size:12px;color:var(--text)}
 .chip.ok{background:#17331f;border-color:#255238;color:#8fe0a8}
 .chip.warn{background:#3a2f14;border-color:#5c4a1f;color:#f0d08a}
+.chip.def{background:#fff4d6;border-color:#ecd28a;color:#7a5a10}
+html.dark .chip.def{background:#3a2f14;border-color:#5c4a1f;color:#f0d08a}
 html:not(.dark) .chip.ok{background:#e8f7ee;border-color:#bfe6cd;color:#1c6b3a}
 html:not(.dark) .chip.warn{background:#fff4d6;border-color:#ecd28a;color:#7a5a10}
 .btn{padding:7px 11px;border:1px solid #ccd2da;border-radius:8px;background:var(--card);color:var(--text);cursor:pointer;font-size:13px;font-family:inherit}
@@ -794,7 +865,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <div class="card hero">
  <div>
   <h2>🎨 主题管理</h2>
-  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。</div>
+  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div class="row">
@@ -858,11 +929,12 @@ function renderLocal(){
  arr.forEach(function(t){
   var badge=t.type?'<span class="tbadge '+esc(t.type)+'">'+typeText(t.type)+'</span>':'';
   h+='<div class="lrow">';
-  h+='<div class="grow"><div class="lname">'+esc(t.name||t.file)+' '+badge+(t.applied?' <span class="chip ok">已应用</span>':'')+'</div>';
+  h+='<div class="grow"><div class="lname">'+esc(t.name||t.file)+' '+badge+(t.applied?' <span class="chip ok">已应用</span>':'')+(t.default?' <span class="chip def" title="随应用预置的默认主题，不能删除">🔒 默认主题</span>':'')+'</div>';
   h+='<div class="lmeta">'+esc(t.file)+' · '+(t.entry?'入口 '+esc(t.entry):'<span style="color:#c0392b">'+esc(t.error||'无法读取')+'</span>')+' · '+esc(t.size_text)+'</div></div>';
   h+='<div class="tacts">';
   if(t.ok)h+='<button class="btn pri sm" data-f="'+esc(t.file)+'" onclick="applyTheme(this.getAttribute(\'data-f\'))" '+(BUSY[t.file]?'disabled':'')+'>'+(BUSY[t.file]==='apply'?'应用中…':'应用主题')+'</button>';
-  h+='<button class="btn danger sm" data-f="'+esc(t.file)+'" onclick="delTheme(this.getAttribute(\'data-f\'))">删除</button>';
+  if(t.default)h+='<button class="btn sm" disabled title="默认主题随应用预置，不能删除">🔒 不可删除</button>';
+  else h+='<button class="btn danger sm" data-f="'+esc(t.file)+'" onclick="delTheme(this.getAttribute(\'data-f\'))">删除</button>';
   h+='</div></div>';
  });
  el.innerHTML=h;
@@ -972,7 +1044,6 @@ function themeToggle(){
  document.getElementById('th').textContent=d?'☀ 浅色':'🌙 深色';
 }
 @@AWJS@@
-themeToggle();
 document.getElementById('th').textContent=document.documentElement.classList.contains('dark')?'☀ 浅色':'🌙 深色';
 loadAll();
 @@AWINIT@@
