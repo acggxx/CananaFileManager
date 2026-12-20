@@ -28,6 +28,11 @@ import traceback
 import subprocess
 import urllib.request
 
+try:
+    import awake as _awake       # 主机端防休眠：让 bananad 的 transfer_hold 认得出（合盖不断连）
+except Exception:
+    _awake = None
+
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 try:
     urllib.request.ProxyHandler  # noqa
@@ -71,7 +76,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.2"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.0.3"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
@@ -276,12 +281,23 @@ def _pid_alive(pid, start=""):
     return True
 
 
+NOSLEEP_OWNER = "menu"
+
+
 def nosleep_on():
+    if _awake is not None:
+        return _awake.is_held(NOSLEEP_OWNER)
     info = _read_pidfile()
     return bool(info and _pid_alive(info[0], info[1]))
 
 
-def _write_nosleep(pid):
+def _write_nosleep(pid=None):
+    if _awake is not None:
+        ok = _awake.acquire(NOSLEEP_OWNER)
+        if not ok:
+            log("write nosleep failed: awake.acquire")
+        return ok
+    pid = pid or os.getpid()
     try:
         st = _proc_start(pid)
         os.makedirs(os.path.dirname(NOSLEEP_FILE), exist_ok=True)
@@ -296,6 +312,9 @@ def _write_nosleep(pid):
 
 
 def _clear_nosleep():
+    if _awake is not None:
+        _awake.release(NOSLEEP_OWNER)
+        return
     try:
         os.unlink(NOSLEEP_FILE)
     except OSError:
@@ -621,7 +640,10 @@ def main():
         return "防休眠 开 " + mmss(awake_last + AW_IDLE - now)
 
     def ensure_awake_file():
-        """把 transfer.pid 指向正在跑的服务（没服务就指菜单自己），带 starttime 防 PID 复用。"""
+        """保持主机端防休眠：暂存本应用的 game.pid 并让 transfer.pid 指向活进程（合盖不断连）。"""
+        if _awake is not None:
+            _awake.acquire(NOSLEEP_OWNER)
+            return
         pid = _server_pid() or os.getpid()
         cur = _read_pidfile()
         if cur and cur[0] == pid and cur[1]:
@@ -1179,6 +1201,7 @@ def main():
     last_sig = None
     last_draw = 0.0
     last_ensure = 0.0
+    reap_ts = 0.0
 
     # 每次打开掌机端菜单都默认开启服务：没在跑就自动拉起（不用先按 A）
     if not state_on:
@@ -1258,6 +1281,12 @@ def main():
                 if now - batt_ts > 5.0:
                     batt_ts = now
                     batt = battery_info()
+                if _awake is not None and now - reap_ts > 5.0:
+                    reap_ts = now
+                    try:
+                        _awake.reap()
+                    except Exception:
+                        pass
                 if awake_on:
                     if not nosleep_on():
                         awake_off("stopped")
@@ -1295,8 +1324,14 @@ def main():
                 draw_all()
             sdl2.SDL_Delay(30)
     finally:
-        if awake_on:
+        if _awake is not None:
+            try:
+                _awake.release(NOSLEEP_OWNER)
+            except Exception:
+                pass
+        elif awake_on:
             _clear_nosleep()
+        if awake_on:
             log("menu exit: sleep guard released")
         if joy:
             sdl2.SDL_JoystickClose(joy)

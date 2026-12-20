@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.2**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.3**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -23,7 +23,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **商店管理**：在线读取 BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
-- **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠、下屏署名「Power by acggxx」
+- **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（临时接管 `/run/banana/transfer.pid` 与 `game.pid`，合盖也不断连）、下屏署名「Power by acggxx」
 - **界面**：纯中文、深色主题、窄屏卡片布局
 
 ## 游戏管理
@@ -127,7 +127,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.2.tar.gz -C /data
+tar xzf CananaFileManager-1.0.3.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -144,7 +144,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.2
+python3 tools/make-local-package.py 1.0.3
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -152,10 +152,10 @@ python3 tools/make-local-package.py 1.0.2
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.2
+python3 tools/make-store-package.py 1.0.3
 ```
 
-输出 `dist/CananaFileManager-1.0.2-aarch64.zip`：服务器 + `library.py` + `store.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.3-aarch64.zip`：服务器 + `library.py` + `store.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -166,7 +166,7 @@ python3 tools/make-store-package.py 1.0.2
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.2`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.3`
 
 ## 安全
 
@@ -196,6 +196,7 @@ CananaFileManager/          纯中文整包（仓库目录）
   CananaFileManager.py      服务器（标准库 HTTP + TLS + 文件管理）
   library.py                游戏管理（平台识别、封面匹配、封面墙页面）
   store.py                  商店管理（BananaLinux 商店目录、本地应用、在线安装 / 更新 / 卸载）
+  awake.py                  主机端防休眠（合盖不断连：transfer.pid / game.pid 托管）
   menu.py                   掌机 SDL2 菜单
   install.sh                一键安装
   start.sh / stop.sh        启停守护进程
@@ -212,6 +213,8 @@ docs/screenshots/           中文界面截图
 ```
 
 ## 更新记录
+
+- **1.0.3**（CFM 纯中文独立版）— 修复开启防休眠后合盖仍断连：新增主机端防休眠模块 `awake.py`，开启防休眠时把本应用的 `game.pid` 暂存并把 `/run/banana/transfer.pid` 指向运行中的服务进程，bananad 不再在合盖时休眠 / 暂停服务；关闭防休眠、到期或退出时自动还原；网页防休眠同时通知服务端保活（`/api/awake`，10 分钟无操作 / 传输自动关），`https://` 下仍叠加浏览器 Wake Lock，掌机 Y 键与网页开关共用同一套保护。
 
 - **1.0.2**（CFM 纯中文独立版）— 商店下载优化：安装 / 更新包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），镜像不通自动切换直连；任务弹窗新增下载进度条、已下载 / 总大小、百分比、实时速度与下载来源；pinned 直链应用同样走镜像预下载并校验大小与 sha256；下载失败时列出各下载源失败原因。
 

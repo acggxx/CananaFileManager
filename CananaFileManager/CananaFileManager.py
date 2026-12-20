@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.2）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.3）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -42,6 +42,11 @@ try:                      # 商店管理：独立模块；文件缺失时不影�
     import store as _storepage
 except Exception:         # pragma: no cover
     _storepage = None
+
+try:                      # 主机端防休眠（合盖不断连）：独立模块；缺失时退化为仅网页 Wake Lock
+    import awake as _awake
+except Exception:         # pragma: no cover
+    _awake = None
 
 
 # ---------- 配置 ----------
@@ -1952,7 +1957,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
 }
 </style></head><body>
 <header><h1>🍌 香蕉全能管理器</h1><a class="root active" href="@@HOMEHREF@@" title="文件管理">📁 文件管理</a><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><button id="wk" class="wk"
- onclick="awakeToggle()" title="不让这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button><button
+ onclick="awakeToggle()" title="掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
 @@SHARE@@
@@ -2415,46 +2420,56 @@ function themeToggle(){
  renderTheme();touchAct();
  st(d?'已换成深色主题':'已换成浅色主题')}
 
-/* ---------- 防休眠：Wake Lock + 10 分钟没有上传 / 文件操作自动关 ---------- */
+/* ---------- 防休眠：掌机端保持唤醒（合盖不断连）+ 这台设备 Wake Lock；10 分钟没有上传 / 文件操作自动关 ---------- */
 const AWKEY='bfm_awake',AW_IDLE=10*60*1000;
-let AW={on:false,lock:null,last:0};
+let AW={on:false,lock:null,host:false,last:0};
 function renderAwake(){
  let b=document.getElementById('wk');if(!b)return;
- b.textContent=AW.on?(AW.lock?'☕ 防休眠：开':'☕ 防休眠：开（受限）'):'☕ 防休眠：关';
+ b.textContent=AW.on?(AW.lock?'☕ 防休眠：开':(AW.host?'☕ 防休眠：开（掌机）':'☕ 防休眠：开（受限）')):'☕ 防休眠：关';
  b.classList.remove('on');b.classList.remove('onwarn');
- if(AW.on)b.classList.add(AW.lock?'on':'onwarn');
+ if(AW.on)b.classList.add((AW.lock||AW.host)?'on':'onwarn');
  b.title=!AW.on
-  ?'不让这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉'
-  :(AW.lock?'正在阻止这台设备休眠；10 分钟没有上传或文件操作会自动关掉'
-           :'开关是开的，但这个地址浏览器不允许阻止休眠（http 明文页面限制）：换成 https://192.168.x.x:8444/ 打开才能真正生效。上传本身不受影响，关屏也不会让已传的数据丢');
+  ?'掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉'
+  :(AW.host&&AW.lock?'掌机合盖不断连，这台设备也不会空闲休眠 / 锁屏；10 分钟没有上传或文件操作会自动关掉'
+   :AW.host?'掌机已保持唤醒（合盖不断连）；这个 http 地址浏览器不允许阻止这台设备自身休眠，换 https://192.168.x.x:8444/ 打开可同时生效；10 分钟没有上传或文件操作会自动关掉'
+   :AW.lock?'正在阻止这台设备休眠；10 分钟没有上传或文件操作会自动关掉'
+   :'开关是开的，但还没能保持唤醒：换 https://192.168.x.x:8444/ 打开，或确认掌机服务支持主机端防休眠');
 }
 function touchAct(){AW.last=Date.now()}
+function awakeHost(on){
+ fetch('/api/awake?on='+(on?1:0),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  if(on&&!AW.on)return;
+  AW.host=!!(j&&j.ok&&j.host);renderAwake();
+ }).catch(function(){if(!on){AW.host=false;renderAwake()}});
+}
 function awakeHold(){
  if(!AW.on)return;
+ awakeHost(true);
  if(!(navigator.wakeLock&&navigator.wakeLock.request)){
-  /* http 明文地址不是安全上下文，浏览器直接不给这个 API：开关留着，但如实标"受限" */
+  /* http 明文地址不是安全上下文，浏览器直接不给这个 API：掌机端仍然防休眠，这台设备如实标受限 */
   AW.lock=null;AW.why='noapi';renderAwake();
-  st('这个地址浏览器不给用防休眠（http 明文页面的限制）。换成 https 地址打开就能真正生效；上传不受影响，断点也会保留');
+  st('防休眠已打开：掌机会保持唤醒，合盖也不断连（这个 http 地址浏览器不允许阻止这台设备自身休眠，换 https 可同时生效）');
   return;
  }
  navigator.wakeLock.request('screen').then(function(l){
   AW.lock=l;AW.why='';renderAwake();
-  st('防休眠已打开：这台设备不会因为空闲休眠 / 锁屏（10 分钟没有上传或文件操作会自动关）');
+  st('防休眠已打开：掌机合盖不断连，这台设备也不会空闲休眠 / 锁屏（10 分钟没有上传或文件操作会自动关）');
   l.addEventListener('release',function(){
    AW.lock=null;renderAwake();
    /* 切走标签页时浏览器会自己释放，回来要重新申请 */
    if(AW.on&&document.visibilityState==='visible')setTimeout(awakeHold,600)});
  }).catch(function(e){
   AW.lock=null;AW.why='denied';renderAwake();
-  st('浏览器拒绝了防休眠：'+((e&&e.message)||e)+'（点一下页面再试一次）');
+  st('浏览器拒绝了这台设备的 Wake Lock：'+((e&&e.message)||e)+'（掌机端防休眠不受影响）');
  });
  renderAwake();
 }
 function awakeOff(why){
  let was=AW.on;
- AW.on=false;AW.why='';
+ AW.on=false;AW.why='';AW.host=false;
  try{if(AW.lock){AW.lock.release();AW.lock=null}}catch(e){}
  try{localStorage.setItem(AWKEY,'0')}catch(e){}
+ fetch('/api/awake?on=0',{cache:'no-store'}).catch(function(){});
  renderAwake();
  if(was&&why)st('防休眠已关闭（'+why+'）');
 }
@@ -2465,11 +2480,14 @@ function awakeToggle(){
  awakeHold();
 }
 setInterval(function(){
- if(AW.on&&Date.now()-AW.last>AW_IDLE)awakeOff('10 分钟没有上传或文件操作')},20000);
+ if(!AW.on)return;
+ if(Date.now()-AW.last>AW_IDLE){awakeOff('10 分钟没有上传或文件操作');return}
+ awakeHost(true);
+},20000);
 document.addEventListener('click',function(){touchAct()},true);
 document.addEventListener('keydown',function(){touchAct()},true);
 document.addEventListener('visibilitychange',function(){
- if(document.visibilityState==='visible'&&AW.on&&!AW.lock)awakeHold()});
+ if(document.visibilityState==='visible'&&AW.on){awakeHost(true);if(!AW.lock)awakeHold()}});
 
 /* ---------- 断点续传：下次打开把没传完的任务全列出来 ---------- */
 const PKEY='bfm_tasks';
@@ -3300,7 +3318,7 @@ function walkEntry(en,base){
 CLIP=clipLoad();renderPaste();
 renderTheme();
 AW.last=Date.now();
-if(navigator.wakeLock&&localStorage.getItem(AWKEY)==='1'){AW.on=true;awakeHold()}
+if(localStorage.getItem(AWKEY)==='1'){AW.on=true;awakeHold()}
 renderAwake();
 rsMaybe();
 opAttach();
@@ -4056,8 +4074,73 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("</body></html>", backup_ui_html() + "</body></html>"))
 
 
+# ---------- 网页「☕ 防休眠」的主机端保持（掌机合盖不断连） ----------
+_AW_WEB_LOCK = threading.Lock()
+_AW_WEB = {"on": False, "until": 0.0}
+_AW_WEB_TTL = 240.0          # 浏览器 20 秒心跳续期；页面被直接杀掉时最多再保持 4 分钟
+_AW_WEB_WATCH = {"started": False}
+
+
+def _awake_watch_start():
+    if _awake is None:
+        return
+    with _AW_WEB_LOCK:
+        if _AW_WEB_WATCH["started"]:
+            return
+        _AW_WEB_WATCH["started"] = True
+
+    def loop():
+        last_reap = 0.0
+        while True:
+            time.sleep(3.0)
+            now = time.time()
+            expired = False
+            with _AW_WEB_LOCK:
+                if _AW_WEB["on"] and now >= _AW_WEB["until"]:
+                    _AW_WEB["on"] = False
+                    _AW_WEB["until"] = 0.0
+                    expired = True
+            try:
+                if expired:
+                    _awake.release("web")
+                if now - last_reap >= 6.0:
+                    last_reap = now
+                    _awake.reap()
+            except Exception:
+                pass
+
+    threading.Thread(target=loop, name="awake-watch", daemon=True).start()
+
+
+def _awake_web_set(on):
+    """网页防休眠开关：on=True 打开 / 心跳续期，on=False 释放。返回主机端是否已保持。"""
+    if _awake is None:
+        return False
+    now = time.time()
+    with _AW_WEB_LOCK:
+        if on:
+            _AW_WEB["on"] = True
+            _AW_WEB["until"] = now + _AW_WEB_TTL
+        else:
+            _AW_WEB["on"] = False
+            _AW_WEB["until"] = 0.0
+    try:
+        if on:
+            if _awake.acquire("web"):
+                _awake_watch_start()
+                return True
+        else:
+            _awake.release("web")
+    except Exception:
+        traceback.print_exc()
+    with _AW_WEB_LOCK:
+        _AW_WEB["on"] = False
+        _AW_WEB["until"] = 0.0
+    return False
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.2"
+    server_version = "CananaFileManager/1.0.3"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4081,6 +4164,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -4504,6 +4588,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         q = self._begin()
         root_key = (q.get("root") or ["card1"])[0]
         rel = (q.get("p") or [""])[0]
+
+        # ---------- 网页「☕ 防休眠」：让掌机保持唤醒（合盖不断连） ----------
+        if u.path == "/api/awake":
+            want = (q.get("on") or ["1"])[0].strip().lower()
+            on = want not in ("0", "false", "off", "no", "")
+            host = _awake_web_set(on)
+            return self._json({"ok": True, "on": bool(on), "host": bool(host)})
 
         # ---------- 商店管理：页面 + 接口（包装 BananaOS 的 rocknixds-store） ----------
         if u.path in ("/store", "/store/"):
@@ -5044,6 +5135,12 @@ def make_certificate():
 
 def serve_forever_once():
     global HTTPS_ON
+    if _awake is not None:
+        try:
+            _awake_web_set(False)
+            _awake_watch_start()
+        except Exception:
+            traceback.print_exc()
     # 先起明文端口：它一定可用，而且更快
     plain = http.server.ThreadingHTTPServer(("0.0.0.0", HTTP_PORT), Handler)
     plain.daemon_threads = True
