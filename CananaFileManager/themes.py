@@ -52,6 +52,10 @@ MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
 MIRRORS = [u.strip() for u in (os.environ.get("CFM_THEME_MIRRORS") if os.environ.get("CFM_THEME_MIRRORS") is not None else "https://gh-proxy.com/,https://ghfast.top/").split(",") if u.strip()]
+# GitHub Pages（Fastly）官方 IP：掌机 DNS 给出的节点时快时慢 / 偶发连不上，
+# 下载时轮询这些 IP（curl --resolve 只换连接地址，TLS 证书与 Host 不变），哪个通用哪个。
+GH_PAGES_IPS = [x.strip() for x in (os.environ.get("CFM_THEME_IPS") if os.environ.get("CFM_THEME_IPS") is not None
+                                    else "185.199.110.153,185.199.108.153,185.199.109.153,185.199.111.153").split(",") if x.strip()]
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 # 在线索引缓存有效期（秒）：有效期内直接用缓存，不重复联网；点「刷新在线列表」仍强制联网
 try:
@@ -206,13 +210,49 @@ def _curl_bytes(url, timeout=20, limit=8 << 20):
         return None
 
 
-def _curl_file(url, dest, timeout=600, resume=True):
+def _theme_proxy():
+    """可选下载代理：环境变量 CFM_THEME_PROXY，或主题库上层 data/theme-proxy.txt 第一行（如 http://192.168.5.19:7890）。
+    配了就先走代理（局域网里电脑开的 Clash / 代理），代理不通的轮次自动回落到直连多节点。"""
+    p = (os.environ.get("CFM_THEME_PROXY") or "").strip()
+    if p:
+        return p
+    try:
+        with open(os.path.join(STATE_DIR, "theme-proxy.txt"), "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith("#"):
+                    return line
+    except OSError:
+        pass
+    return ""
+
+
+def _curl_ip_args(url, ip):
+    """给 github.io 地址指定连接 IP（仅用于 github.io，其他域名忽略）。"""
+    if not ip:
+        return []
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except Exception:
+        return []
+    if not host.endswith(".github.io"):
+        return []
+    return ["--resolve", "%s:443:%s" % (host, ip)]
+
+
+def _curl_file(url, dest, timeout=600, resume=True, ip=None, proxy=None):
     """下载到 dest；dest 已有部分内容且 resume=True 时用 curl -C - 断点续传。
     不限制总时长太短（大文件在掌机慢网下要几分钟），靠低速超时识别卡死：连接 10 秒、30 秒平均低于 512B/s 才放弃。
+    ip 非空且是 github.io 时用 --resolve 直连指定 GitHub Pages IP（相当于镜像节点）。
     返回 curl 退出码（0 成功；33/36 等可能已续传完，调用方以文件大小为准）。"""
     cmd = ["curl", "-sSL", "--fail", "--http1.1", "-4", "--connect-timeout", "10",
            "--speed-limit", "512", "--speed-time", "30", "--max-time", str(timeout),
-           "-A", UA, "-o", dest]
+           "-A", UA]
+    if proxy:
+        cmd += ["--proxy", proxy]
+    else:
+        cmd += _curl_ip_args(url, ip)
+    cmd += ["-o", dest]
     if resume and os.path.isfile(dest) and os.path.getsize(dest) > 0:
         cmd += ["-C", "-"]
     cmd.append(url)
@@ -697,6 +737,9 @@ def _download_theme_locked(theme_id):
             return False
         return not size or got == size or not sha
     urls = [t["url"]] + [m.rstrip("/") + "/" + t["url"] for m in MIRRORS]
+    # 每轮直连换一个 GitHub Pages 节点（轮完再回到默认 DNS），配合断点续传，避开慢节点 / 连不上的节点
+    ip_plan = list(GH_PAGES_IPS) + [""]
+    px = _theme_proxy()
     # 掌机到 GitHub Pages 的连接不稳（偶发 SSL 断开 / 无响应），而且大包速度只有几 KB~几十 KB/s：
     # 每轮用同一个临时文件断点续传，直连优先、镜像补位，最多 12 轮；下完校验大小 + sha256。
     rounds = 12
@@ -720,16 +763,29 @@ def _download_theme_locked(theme_id):
             # 每轮直连都试；镜像放后面只在直连本轮没进展 / 失败时试一次，避免 404 白等
             if i > 0 and cur_size() > before:
                 continue
-            rc = _curl_file(u, tmp, timeout=timeout, resume=bool(size))
+            use_ip = ip_plan[rnd % len(ip_plan)] if (i == 0 and ip_plan) else ""
+            # 配了代理：偶数轮先走代理，奇数轮直连多节点兜底（电脑没开代理也能下）
+            use_proxy = px if (px and rnd % 2 == 0) else ""
+            if i == 0:
+                try:
+                    is_gh = (urllib.parse.urlsplit(u).hostname or "").endswith(".github.io")
+                except Exception:
+                    is_gh = False
+                if use_proxy:
+                    tag = "代理 %s" % use_proxy.split("//")[-1]
+                else:
+                    tag = ("直连 %s" % use_ip) if (is_gh and use_ip) else "直连"
+            else:
+                tag = u.split("/")[2]
+            rc = _curl_file(u, tmp, timeout=timeout, resume=bool(size), ip=use_ip, proxy=use_proxy)
             got = cur_size()
             if size and got == size:
                 break
             if got > before:
                 before = got
-                last_err = "%s 已下载 %s / %s（连接中断，稍后自动续传）" % (
-                    "直连" if i == 0 else u.split("/")[2], _human_size(got), _human_size(size))
+                last_err = "%s 已下载 %s / %s（连接中断，稍后自动续传）" % (tag, _human_size(got), _human_size(size))
             elif rc not in (0,):
-                last_err = "%s 连接失败（curl %d）" % ("直连" if i == 0 else u.split("/")[2], rc)
+                last_err = "%s 连接失败（curl %d）" % (tag, rc)
         got = cur_size()
         if size and got == size:
             if not sha or _sha256_file(tmp) == sha:
