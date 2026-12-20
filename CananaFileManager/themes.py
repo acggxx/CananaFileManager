@@ -47,7 +47,7 @@ SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 THEME_DEST = os.environ.get("CFM_THEME_DEST") or "/data/banana/themes"
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.9"
+UA = "CananaFileManager/1.0.10"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
@@ -536,6 +536,19 @@ def _index_themes(force=False):
         if not dl:
             continue
         url = urllib.parse.urljoin(base, dl)
+        # 多源协议：index.json 里可选的 mirrors 数组（如 GitHub Releases 备用下载地址），兼容没有 mirrors 的旧索引
+        mirrors = []
+        for m in (t.get("mirrors") or []):
+            if not isinstance(m, str) or not m.strip():
+                continue
+            mu = urllib.parse.urljoin(base, m.strip())
+            try:
+                scheme = urllib.parse.urlsplit(mu).scheme.lower()
+            except Exception:
+                continue
+            if scheme not in ("http", "https") or mu == url or mu in mirrors:
+                continue
+            mirrors.append(mu)
         prev = str(t.get("preview") or "")
         ptop = urllib.parse.urljoin(base, prev + "home-top.png") if prev else ""
         pbot = urllib.parse.urljoin(base, prev + "home-bot.png") if prev else ""
@@ -551,6 +564,7 @@ def _index_themes(force=False):
             "sha256": str(t.get("sha256") or "").lower(),
             "entry": str(t.get("entry") or (str(t.get("id") or "") + ".json")),
             "url": url,
+            "mirrors": mirrors,
             "zip": os.path.basename(urllib.parse.urlparse(url).path),
             "preview_top": ptop,
             "preview_bot": pbot,
@@ -736,12 +750,26 @@ def _download_theme_locked(theme_id):
         if sha and _sha256_file(tmp) != sha:
             return False
         return not size or got == size or not sha
-    urls = [t["url"]] + [m.rstrip("/") + "/" + t["url"] for m in MIRRORS]
+    # 下载源：主源 GitHub Pages → 索引 mirrors 备用源（GitHub Releases）→ 旧版前置镜像兜底。
+    # 各源是同一个主题包（同一份 sha256），临时文件共用：主源下到一半断了，备用源能用 curl -C - 接着下。
+    primary = t["url"]
+    sources = [(primary, "primary")]
+    seen = {primary}
+    for m in (t.get("mirrors") or []):
+        mu = str(m or "").strip()
+        if mu and mu not in seen:
+            seen.add(mu)
+            sources.append((mu, "mirror"))
+    for m in MIRRORS:
+        mu = m.rstrip("/") + "/" + primary
+        if mu not in seen:
+            seen.add(mu)
+            sources.append((mu, "legacy"))
     # 每轮直连换一个 GitHub Pages 节点（轮完再回到默认 DNS），配合断点续传，避开慢节点 / 连不上的节点
     ip_plan = list(GH_PAGES_IPS) + [""]
     px = _theme_proxy()
     # 掌机到 GitHub Pages 的连接不稳（偶发 SSL 断开 / 无响应），而且大包速度只有几 KB~几十 KB/s：
-    # 每轮用同一个临时文件断点续传，直连优先、镜像补位，最多 12 轮；下完校验大小 + sha256。
+    # 每轮用同一个临时文件断点续传，主源优先，失败 / 停滞就切 mirrors 备用源，最多 12 轮；下完校验大小 + sha256。
     rounds = 12
     timeout = 150 if (size and size <= 512 * 1024) else 600
     last_err = ""
@@ -757,26 +785,30 @@ def _download_theme_locked(theme_id):
             except OSError:
                 pass
             before = 0
-        for i, u in enumerate(urls):
+        for i, (u, kind) in enumerate(sources):
             if size and cur_size() >= size:
                 break
-            # 每轮直连都试；镜像放后面只在直连本轮没进展 / 失败时试一次，避免 404 白等
-            if i > 0 and cur_size() > before:
+            # 主源和真实备用源（mirrors）都试，没下完就换下一个源续传；
+            # 旧版前置镜像常 404 / 超时，只在主源与备用源本轮都没进展时才兜底
+            if kind == "legacy" and cur_size() > before:
                 continue
-            use_ip = ip_plan[rnd % len(ip_plan)] if (i == 0 and ip_plan) else ""
+            use_ip = ip_plan[rnd % len(ip_plan)] if (kind == "primary" and ip_plan) else ""
             # 配了代理：偶数轮先走代理，奇数轮直连多节点兜底（电脑没开代理也能下）
             use_proxy = px if (px and rnd % 2 == 0) else ""
-            if i == 0:
+            if kind == "primary":
                 try:
                     is_gh = (urllib.parse.urlsplit(u).hostname or "").endswith(".github.io")
                 except Exception:
                     is_gh = False
                 if use_proxy:
-                    tag = "代理 %s" % use_proxy.split("//")[-1]
+                    tag = "主源（代理 %s）" % use_proxy.split("//")[-1]
                 else:
-                    tag = ("直连 %s" % use_ip) if (is_gh and use_ip) else "直连"
+                    tag = ("主源（直连 %s）" % use_ip) if (is_gh and use_ip) else "主源（直连）"
+            elif kind == "mirror":
+                host = urllib.parse.urlsplit(u).hostname or ""
+                tag = "备用源（%s）" % ("GitHub Releases" if host == "github.com" else host)
             else:
-                tag = u.split("/")[2]
+                tag = "镜像 %s" % (u.split("/")[2] if u.count("/") > 2 else u)
             rc = _curl_file(u, tmp, timeout=timeout, resume=bool(size), ip=use_ip, proxy=use_proxy)
             got = cur_size()
             if size and got == size:
@@ -812,7 +844,7 @@ def _download_theme_locked(theme_id):
             os.remove(tmp)
         except OSError:
             pass
-        return {"ok": False, "error": "主题包下载失败：%s" % (last_err or "网络不通，镜像和直连都没成功")}
+        return {"ok": False, "error": "主题包下载失败：%s" % (last_err or "主源（GitHub Pages）与备用源（GitHub Releases）都没成功")}
     try:
         os.replace(tmp, final)
     except OSError as e:
@@ -1192,7 +1224,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <div class="card hero">
  <div>
   <h2>🎨 主题管理</h2>
-  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。本地主题库排版与在线主题一致（卡片 + 预览图）：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
+  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。下载自动多源切换：主源 <b>GitHub Pages</b> 失败或停滞时改走索引里的备用源 <b>GitHub Releases</b>（<code>mirrors</code> 字段），从已下载的断点接着下。本地主题库排版与在线主题一致（卡片 + 预览图）：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div class="row">
