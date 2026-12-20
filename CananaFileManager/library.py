@@ -341,7 +341,7 @@ header h1{font-size:16px;margin:0 12px 0 0}
 header .sp{flex:1}
 .root{color:#9fb4c9;text-decoration:none;padding:5px 10px;border-radius:5px}
 .root.active,.libtag{background:#3a7bd5;color:#fff;padding:5px 10px;border-radius:5px}
-.wk{background:#2b333c;color:#cfe0f2;border:1px solid #3d4a58;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;text-decoration:none}
+.wk{background:#2b333c;color:#cfe0f2;border:1px solid #3d4a58;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;text-decoration:none;font-family:inherit}
 .wk:hover{background:#36404c}
 header .wk.on{background:#1f6f3f;border-color:#2e8b52;color:#eafaf0}
 header .wk.onwarn{background:#6b5010;border-color:#8a6a15;color:#ffe9b0}
@@ -487,12 +487,10 @@ html.dark .dlgbox{background:#1a212a;color:#dfe6ee}
 html.dark .dlgbox h3{color:#8fbdf0}
 html.dark .dlgbody{color:#c7d3df}
 html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
-@media (max-width:760px){
- header{position:sticky;top:0;z-index:60;padding:8px 12px;gap:8px}
- header h1{font-size:15px;margin-right:4px}
- .root,.libtag{padding:9px 12px;font-size:14px}
-}
 @media (max-width:700px){
+ header{position:sticky;top:0;z-index:60;padding:8px 12px;gap:8px}
+ header h1{font-size:14.5px}
+ .root,.libtag{padding:7px 9px;font-size:13px}
  main{padding:0 10px 30px}
  .g{align-items:flex-start}
  .thumb{width:42px;height:42px}
@@ -510,7 +508,7 @@ html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
 <a class="root" href="@@THEMEHREF@@" title="主题管理">🎨 主题管理</a>
 <span class="sp"></span>
 <button id="wk" class="wk" onclick="awakeToggle()" title="掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button>
-<button id="th" class="wk" onclick="themeToggle()">🌙</button>
+<button id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>
 </header>
 <main>
 <div class="card">

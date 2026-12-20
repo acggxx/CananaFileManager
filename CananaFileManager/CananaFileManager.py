@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.8）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.9）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -1612,7 +1612,10 @@ TPL_ZH = """<!doctype html><html lang="zh"><head><meta charset="utf-8">
 *{box-sizing:border-box}body{margin:0;font:14px -apple-system,system-ui,sans-serif;background:#f5f6f8;color:#222}
 header{background:#1b1f24;color:#fff;padding:10px 16px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header h1{font-size:16px;margin:0 12px 0 0}.root{color:#9fb4c9;text-decoration:none;padding:5px 10px;border-radius:5px}
-.root.active{background:#3a7bd5;color:#fff}.logout{margin-left:auto;color:#9fb4c9}
+header .sp{flex:1}
+header .root:hover{color:#fff}
+.root.active,header .libtag{background:#3a7bd5;color:#fff;padding:5px 10px;border-radius:5px}
+.logout{margin-left:auto;color:#9fb4c9}
 main{max-width:1100px;margin:20px auto;padding:0 16px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0;align-items:center}
 .bar input,.bar button{padding:7px 10px;font-size:13px;border:1px solid #ccd2da;border-radius:5px;background:#fff}
@@ -1634,12 +1637,13 @@ td.path{color:#7a8fa6;font-size:12px;max-width:300px;overflow:hidden;text-overfl
 #mbar{display:none}
 .upbtns{display:contents}
 @media (hover:none){a,button,td a.btn{-webkit-tap-highlight-color:rgba(58,123,213,.18)}}
+@media (max-width:700px){
+ header{position:sticky;top:0;z-index:60;padding:8px 12px;gap:8px}
+ header h1{font-size:14.5px}
+ header .root,header .libtag{padding:7px 9px;font-size:13px}
+}
 @media (max-width:760px){
  body{font-size:15px;-webkit-text-size-adjust:100%}
- header{position:sticky;top:0;z-index:60;padding:8px 12px;gap:8px}
- header h1{font-size:15px;margin-right:4px}
- .root{padding:9px 12px;font-size:14px}
- header .wk{padding:9px 12px;font-size:13px;margin-left:0}
  main{margin:12px auto 92px;padding:0 10px}
  .share{padding:10px 12px;font-size:12.5px;line-height:1.6}
  .share .hint{display:none}
@@ -1701,8 +1705,8 @@ td a.btn{display:inline-block;padding:3px 8px;font-size:12px;border:1px solid #c
  color:#1a4d80;text-decoration:none;margin-right:4px}
 td a.btn:hover{background:#eaf2fb;border-color:#a9c6e5}
 td button.opc{color:#5a6b7c}td button.opc:hover{background:#f2f6fa;border-color:#a9c6e5}
-header .wk{margin-left:auto;background:#2b333c;color:#cfe0f2;border:1px solid #3d4a58;border-radius:6px;
- padding:5px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+header .wk{background:#2b333c;color:#cfe0f2;border:1px solid #3d4a58;border-radius:6px;
+ padding:5px 10px;font-size:12px;cursor:pointer;white-space:nowrap;font-family:inherit}
 header .wk:hover{background:#36404c}header .wk.on{background:#1f6f3f;border-color:#2e8b52;color:#eafaf0}
 header .wk.on:hover{background:#25804a}
 header .wk.onwarn{background:#6b5010;border-color:#8a6a15;color:#ffe9b0}
@@ -1843,7 +1847,7 @@ small{color:#888}
 /* ---------- 深色主题：html.dark 由页面顶部的内联脚本按 localStorage 先挂上，避免闪白 ---------- */
 html.dark body{background:#12161c;color:#dfe6ee}
 html.dark header{background:#0e1218}
-html.dark .root.active{background:#2f6ac0}
+html.dark .root.active,html.dark header .libtag{background:#2f6ac0}
 html.dark .bar input,html.dark .bar button{background:#1e2731;border-color:#2f3a47;color:#dfe6ee}
 html.dark .bar button{background:#222b36}
 html.dark .bar button.go{background:#3a7bd5;border-color:#3a7bd5;color:#fff}
@@ -1961,7 +1965,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
  html.dark #selbar.on{background:#141a21;border-top-color:#28313c;box-shadow:0 -4px 16px #0006}
 }
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><a class="root active" href="@@HOMEHREF@@" title="文件管理">📁 文件管理</a><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><span class="sp"></span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
@@ -2415,8 +2419,8 @@ const THKEY='bfm_theme';
 function themeDark(){return document.documentElement.classList.contains('dark')}
 function renderTheme(){
  let b=document.getElementById('th');if(!b)return;
- b.textContent=themeDark()?'☀️ 浅色':'🌙 深色';
- b.title=themeDark()?'现在是深色，点一下换浅色':'现在是浅色，点一下换深色（夜里不刺眼）';
+ b.textContent=themeDark()?'☀ 浅色':'🌙 深色';
+ b.title='深色 / 浅色主题切换';
  b.classList.remove('on');b.classList.remove('onwarn')}
 function themeToggle(){
  let d=!themeDark();
@@ -4146,7 +4150,7 @@ def _awake_web_set(on):
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.8"
+    server_version = "CananaFileManager/1.0.9"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 

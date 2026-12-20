@@ -47,7 +47,7 @@ SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 THEME_DEST = os.environ.get("CFM_THEME_DEST") or "/data/banana/themes"
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.8"
+UA = "CananaFileManager/1.0.9"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
@@ -185,7 +185,7 @@ def _cache_read(path, limit=8 << 20):
 
 
 def _curl_bytes(url, timeout=20, limit=8 << 20):
-    for extra in (["-4"], []):
+    for extra in (["-4", "--http1.1"], []):
         try:
             r = subprocess.run(
                 ["curl", "-fsSL", "--max-time", str(timeout), "-A", UA] + extra + [url],
@@ -206,26 +206,21 @@ def _curl_bytes(url, timeout=20, limit=8 << 20):
         return None
 
 
-def _curl_file(url, dest, timeout=180):
-    """下载到 dest，先试 IPv4 再默认；成功返回 True。连不上 15 秒放弃，卡住没速度 30 秒放弃。"""
-    for extra in (["-4"], []):
-        try:
-            r = subprocess.run(
-                ["curl", "-fsSL", "--connect-timeout", "15", "--speed-limit", "2048", "--speed-time", "30",
-                 "--max-time", str(timeout), "-A", UA, "-o", dest] + extra + [url],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 10,
-            )
-            if r.returncode == 0 and os.path.isfile(dest) and os.path.getsize(dest) > 0:
-                return True
-        except Exception:
-            pass
+def _curl_file(url, dest, timeout=600, resume=True):
+    """下载到 dest；dest 已有部分内容且 resume=True 时用 curl -C - 断点续传。
+    不限制总时长太短（大文件在掌机慢网下要几分钟），靠低速超时识别卡死：连接 10 秒、30 秒平均低于 512B/s 才放弃。
+    返回 curl 退出码（0 成功；33/36 等可能已续传完，调用方以文件大小为准）。"""
+    cmd = ["curl", "-sSL", "--fail", "--http1.1", "-4", "--connect-timeout", "10",
+           "--speed-limit", "512", "--speed-time", "30", "--max-time", str(timeout),
+           "-A", UA, "-o", dest]
+    if resume and os.path.isfile(dest) and os.path.getsize(dest) > 0:
+        cmd += ["-C", "-"]
+    cmd.append(url)
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": UA})
-        with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as f:
-            shutil.copyfileobj(resp, f, 64 << 10)
-        return os.path.isfile(dest) and os.path.getsize(dest) > 0
+        r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 15)
+        return r.returncode
     except Exception:
-        return False
+        return -1
 
 
 # ---------- 主题包元数据 ----------
@@ -614,7 +609,7 @@ def _cleanup_stale_parts(max_age=900):
     except OSError:
         return
     for n in names:
-        if ".part-" not in n:
+        if ".part" not in n:
             continue
         p = os.path.join(LIB_DIR, n)
         try:
@@ -642,6 +637,15 @@ def download_theme(theme_id):
         return _download_theme_locked(theme_id)
 
 
+def _human_size(n):
+    n = float(n or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return ("%d %s" % (n, unit)) if unit == "B" else ("%.1f %s" % (n, unit))
+        n /= 1024.0
+    return "%d B" % int(n)
+
+
 def _download_theme_locked(theme_id):
     themes, _cached, err = _index_themes(False)
     if not themes and err:
@@ -655,46 +659,104 @@ def _download_theme_locked(theme_id):
         if have:
             return {"ok": True, "already": True, "file": os.path.basename(have), "theme": t}
     final = os.path.join(LIB_DIR, _safe_lib_name(t.get("zip") or (t["id"] + ".zip")))
-    size = t.get("size") or 0
+    size = int(t.get("size") or 0)
     sha = (t.get("sha256") or "").lower()
     if os.path.isfile(final) and (not size or os.path.getsize(final) == size) and (not sha or _sha256_file(final) == sha):
         return {"ok": True, "already": True, "file": os.path.basename(final), "theme": t}
-    # 已持有下载锁：同名主题残留的临时片一定是上次中断留下的，先清掉
-    prefix = os.path.basename(final) + ".part-"
+    # 已持有下载锁：清掉同名的旧版临时片（*.part-<pid> 等），保留断点文件 *.part 让重试能接着下
+    prefix = os.path.basename(final) + ".part"
     try:
         for f in os.listdir(LIB_DIR):
-            if f.startswith(prefix):
+            if f.startswith(prefix) and f != prefix:
                 try:
                     os.remove(os.path.join(LIB_DIR, f))
                 except OSError:
                     pass
     except OSError:
         pass
-    tmp = final + ".part-%d-%d" % (os.getpid(), threading.get_ident())
-    urls = [t["url"]] + [m.rstrip("/") + "/" + t["url"] for m in MIRRORS]
-    tried = []
-    ok = False
-    for u in urls:
-        if _curl_file(u, tmp, timeout=180):
-            if os.path.isfile(tmp):
-                got = os.path.getsize(tmp)
-                if size and got != size:
-                    tried.append("%s：大小不符（%d ≠ %d）" % (u.split("/")[2], got, size))
-                elif sha and _sha256_file(tmp) != sha:
-                    tried.append("%s：sha256 不匹配" % u.split("/")[2])
-                else:
-                    ok = True
-                    break
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-    if not ok:
+    tmp = final + ".part"
+    if not size:
+        # 索引没给大小就不敢续传（无法判断已完整），一次下完
         try:
             os.remove(tmp)
         except OSError:
             pass
-        return {"ok": False, "error": "主题包下载失败：%s" % ("；".join(tried[-3:]) if tried else "网络不通，镜像和直连都没成功")}
+    def cur_size():
+        try:
+            return os.path.getsize(tmp) if os.path.isfile(tmp) else 0
+        except OSError:
+            return 0
+    def done_ok():
+        """临时文件是否已完整且校验通过。"""
+        got = cur_size()
+        if got <= 0:
+            return False
+        if size and got != size:
+            return False
+        if sha and _sha256_file(tmp) != sha:
+            return False
+        return not size or got == size or not sha
+    urls = [t["url"]] + [m.rstrip("/") + "/" + t["url"] for m in MIRRORS]
+    # 掌机到 GitHub Pages 的连接不稳（偶发 SSL 断开 / 无响应），而且大包速度只有几 KB~几十 KB/s：
+    # 每轮用同一个临时文件断点续传，直连优先、镜像补位，最多 12 轮；下完校验大小 + sha256。
+    rounds = 12
+    timeout = 150 if (size and size <= 512 * 1024) else 600
+    last_err = ""
+    sha_retry = 0
+    for rnd in range(rounds):
+        if done_ok():
+            break
+        before = cur_size()
+        if size and before > size:
+            # 残留文件比目标还大，坏了，重下
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            before = 0
+        for i, u in enumerate(urls):
+            if size and cur_size() >= size:
+                break
+            # 每轮直连都试；镜像放后面只在直连本轮没进展 / 失败时试一次，避免 404 白等
+            if i > 0 and cur_size() > before:
+                continue
+            rc = _curl_file(u, tmp, timeout=timeout, resume=bool(size))
+            got = cur_size()
+            if size and got == size:
+                break
+            if got > before:
+                before = got
+                last_err = "%s 已下载 %s / %s（连接中断，稍后自动续传）" % (
+                    "直连" if i == 0 else u.split("/")[2], _human_size(got), _human_size(size))
+            elif rc not in (0,):
+                last_err = "%s 连接失败（curl %d）" % ("直连" if i == 0 else u.split("/")[2], rc)
+        got = cur_size()
+        if size and got == size:
+            if not sha or _sha256_file(tmp) == sha:
+                break
+            # 大小对但 sha 不对：包损坏，删掉重下一次
+            sha_retry += 1
+            last_err = "下载完成但 sha256 校验不通过，正在重新下载"
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            if sha_retry >= 2:
+                return {"ok": False, "error": "主题包校验失败（sha256 不匹配，文件可能已损坏）：%s" % t["id"]}
+            continue
+        if rnd + 1 < rounds:
+            time.sleep(1.5)
+    if not done_ok():
+        got = cur_size()
+        if got > 0 and size and got < size:
+            # 保留断点文件，下次点「下载 ZIP」会接着下
+            return {"ok": False, "error": "主题包下载中断（已下载 %s / %s，网络太慢或不稳）：%s；再点一次「⬇ 下载 ZIP」会从断点继续" % (
+                _human_size(got), _human_size(size), last_err or "多次重试仍失败")}
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return {"ok": False, "error": "主题包下载失败：%s" % (last_err or "网络不通，镜像和直连都没成功")}
     try:
         os.replace(tmp, final)
     except OSError as e:
@@ -1039,9 +1101,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 .tacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tacts .btn{padding:5px 8px;font-size:12px}
 .sub{font-size:11.5px;color:var(--muted)}
-.lrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin:7px 0;background:var(--card)}
-.lthumb{width:104px;height:72px;flex:0 0 104px;background:#101820;border-radius:7px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#6b7a8c;font-size:11px}
-.lthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.wall .empty{grid-column:1/-1}
 .tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 .tab{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit}
 .tab:hover{border-color:var(--accent);color:var(--text)}
@@ -1049,9 +1109,6 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 .tabn{font-size:11px;font-weight:500;background:var(--chip);color:var(--text);border-radius:999px;padding:1px 7px;min-width:20px;text-align:center}
 .tab.on .tabn{background:#ffffff2e;color:#fff}
 .tabs .sp{flex:1}
-.lrow .lname{font-weight:600}
-.lrow .lmeta{font-size:12px;color:var(--muted)}
-.lrow .grow{flex:1;min-width:150px}
 .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(20px);background:#1b2430;color:#fff;padding:9px 15px;border-radius:9px;font-size:13px;opacity:0;transition:.25s;z-index:99;max-width:90vw;text-align:center;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%)}
 .empty{color:var(--muted);font-size:13px;padding:12px 2px}
@@ -1062,7 +1119,6 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
  main{padding:0 10px 36px}
  .wall{grid-template-columns:1fr}
  .thumb{width:92px;height:69px;flex-basis:92px}
- .lthumb{width:84px;height:58px;flex-basis:84px}
  .tab{padding:7px 10px;font-size:13px}
 }
 </style></head><body>
@@ -1080,7 +1136,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <div class="card hero">
  <div>
   <h2>🎨 主题管理</h2>
-  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。本地主题库每行带预览图：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
+  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。本地主题库排版与在线主题一致（卡片 + 预览图）：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div class="row">
@@ -1099,7 +1155,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
   <span class="sub" id="libPath"></span>
  </div>
  <div id="paneLocal">
-  <div id="localList"><div class="empty">正在读取主题库…</div></div>
+  <div id="localList" class="wall"><div class="empty">正在读取主题库…</div></div>
  </div>
  <div id="paneOnline" style="display:none">
   <div class="row" style="justify-content:space-between">
@@ -1160,15 +1216,16 @@ function renderLocal(){
   var po=t.preview_online||'',pl=t.preview_local||'',th='';
   if(po||pl)th='<img loading="lazy" alt="" src="'+esc(po||pl)+'"'+(po&&pl?' data-fb="'+esc(pl)+'"':'')+' onerror="previewFail(this)">';
   else th='<span>无预览</span>';
-  h+='<div class="lrow">';
-  h+='<div class="lthumb" title="'+(po||pl?'主题预览图':'这个主题包在线没有预览图，压缩包里也没有可用的图片')+'">'+th+'</div>';
-  h+='<div class="grow"><div class="lname">'+esc(t.name||t.file)+' '+badge+(t.applied?' <span class="chip ok">已应用</span>':'')+(t.default?' <span class="chip def" title="随应用预置的默认主题，不能删除">🔒 默认主题</span>':'')+'</div>';
-  h+='<div class="lmeta">'+esc(t.file)+' · '+(t.entry?'入口 '+esc(t.entry):'<span style="color:#c0392b">'+esc(t.error||'无法读取')+'</span>')+' · '+esc(t.size_text)+'</div></div>';
+  h+='<div class="tcard">';
+  h+='<div class="thumb" title="'+(po||pl?'主题预览图':'这个主题包在线没有预览图，压缩包里也没有可用的图片')+'">'+th+'</div>';
+  h+='<div class="tmeta"><div class="tname">'+esc(t.name||t.file)+' '+badge+(t.applied?' <span class="chip ok">已应用</span>':'')+(t.default?' <span class="chip def" title="随应用预置的默认主题，不能删除">🔒 默认主题</span>':'')+'</div>';
+  h+='<div class="sub">'+esc(t.author||'—')+' · v'+esc(t.index_version||t.version||'?')+' · '+esc(t.size_text||fmtSize(t.size))+'</div>';
+  h+='<div class="tdesc">'+(t.ok?esc(t.description||t.file):'<span style="color:#c0392b">'+esc(t.error||'无法读取主题包')+'</span>')+'</div>';
   h+='<div class="tacts">';
   if(t.ok)h+='<button class="btn pri sm" data-f="'+esc(t.file)+'" onclick="applyTheme(this.getAttribute(\'data-f\'))" '+(BUSY[t.file]?'disabled':'')+'>'+(BUSY[t.file]==='apply'?'应用中…':'应用主题')+'</button>';
   if(t.default)h+='<button class="btn sm" disabled title="默认主题随应用预置，不能删除">🔒 不可删除</button>';
   else h+='<button class="btn danger sm" data-f="'+esc(t.file)+'" onclick="delTheme(this.getAttribute(\'data-f\'))">删除</button>';
-  h+='</div></div>';
+  h+='</div></div></div>';
  });
  el.innerHTML=h;
 }

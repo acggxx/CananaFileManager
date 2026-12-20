@@ -221,7 +221,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.8"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.9"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -231,7 +231,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
         except Exception:
             pass
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.8"})
+        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.9"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read(limit + 1)
             return data if len(data) <= limit else None
@@ -829,7 +829,7 @@ def _curl_download(url, dest, total, source, timeout=1800, cancel_evt=None):
     except OSError:
         pass
     cmd = ["curl", "-fSL", "--connect-timeout", "6", "--speed-time", "25", "--speed-limit", "2048",
-           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.8", "-o", tmp, url]
+           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.9", "-o", tmp, url]
     kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if os.name == "posix":
         kw["start_new_session"] = True
@@ -1581,7 +1581,7 @@ html.dark header .wk.onwarn{background:#4a3a0f;border-color:#6b5416;color:#ffe9b
 <a class="root" href="@@THEME@@" title="主题管理">🎨 主题管理</a>
 <span class="sp"></span>
 <button id="wk" class="wk" onclick="awakeToggle()" title="掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button>
-<button id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙</button>
+<button id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>
 </header>
 <main>
 <div class="card hero">
@@ -1653,9 +1653,9 @@ function $(id){return document.getElementById(id)}
 function themeToggle(){
  var d=document.documentElement.classList.toggle('dark');
  try{localStorage.setItem('bfm_theme',d?'1':'0')}catch(err){}
- $('th').textContent=d?'☀️':'🌙';
+ $('th').textContent=d?'☀ 浅色':'🌙 深色';
 }
-$('th').textContent=document.documentElement.classList.contains('dark')?'☀️':'🌙';
+$('th').textContent=document.documentElement.classList.contains('dark')?'☀ 浅色':'🌙 深色';
 function jget(url){
  return fetch(url,{cache:'no-store'}).then(function(r){return r.json()});
 }
