@@ -1,8 +1,8 @@
-# CananaFileManager（CFM 纯中文独立版 · 1.0.1）
+# CananaFileManager（CFM 纯中文独立版 · 1.0.2）
 
 给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。跑在 BananaOS 上（Anbernic RG DS / RG DS Plus，RK3568），任何带 `python3` 的 Linux 也都能跑。
 
-本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.1，基于主线 2.6）。
+本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.2，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
 - **两个根**：卡1 `/data` 和 卡2 `/run/sd2`（插着才显示）
@@ -47,6 +47,7 @@
 
 - 页头「🛒 商店管理」（在「🎮 游戏管理」右侧）进入，分「🌐 在线商店 / 📦 本地应用」两个标签
 - **在线商店**：读取 BananaLinux 仓库（zjz1012/BananaLinux）`store/catalog.json` 的全部应用，显示图标、简介、开发者、分类、已装 / 最新版本与状态；支持搜索、状态筛选、详情与截图
+- **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），不通再直连；弹窗显示进度条、已下载 / 总大小、百分比、实时速度与来源；pinned 直链应用也会先经镜像下载并校验大小与 sha256
 - **安装 / 更新 / 卸载**：交给 BananaOS 自带的 `rocknixds-store` 执行（与掌机 Store 的下载、sha256 校验、文件布局、磁贴与菜单条目完全一致）；后台任务弹窗实时显示中文步骤，失败给出中文原因；右上角「🔄 刷新商店目录」刷新目录与最新版本
 - **本地应用**：查看已安装商店应用的版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；`/data/store/apps` 里未收录的本地目录可连同磁贴、菜单条目与图片一起删除（正在运行的 CananaFileManager 自身受保护）
 - 没有商店管理器的普通 Linux 环境仍可打开页面查看与清理本地目录
@@ -68,7 +69,7 @@
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.1.tar.gz -C /data
+tar xzf CananaFileManager-1.0.2.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -82,7 +83,7 @@ sh stop.sh
 python3 CananaFileManager.py    # 或者前台直接跑
 ```
 
-**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.1` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
+**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.2` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
 
 ## 使用
 
@@ -133,6 +134,8 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 能做的提速只有**连 5 GHz**（约 +25–80%）：Settings → Network 里选带 `-5G` 后缀的 SSID，或往 `/data/banana/wifi.conf` 追加 `network={ssid="你的5G" psk="密码" priority=7}`。
 
 ## 更新记录
+
+- **1.0.2**（CFM 纯中文独立版）— 商店下载优化：安装 / 更新包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），镜像不通自动切换直连；任务弹窗新增下载进度条、已下载 / 总大小、百分比、实时速度与下载来源；pinned 直链应用同样走镜像预下载并校验大小与 sha256；下载失败时列出各下载源失败原因。
 
 - **1.0.1**（CFM 纯中文独立版）— 新增「🛒 商店管理」：页头在「🎮 游戏管理」右侧新增入口；在线商店读取 BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录，支持搜索 / 筛选、详情与截图、安装 / 更新 / 卸载（交给 BananaOS 自带的 `rocknixds-store`，后台任务 + 实时步骤 + 中文失败原因）；「本地应用」列出已安装的商店应用与未收录的本地目录，可卸载、从菜单隐藏 / 恢复内置应用、清理磁贴与菜单条目；刷新目录前会记下各应用已知的最新版本，CLI 因 GitHub 连不上丢掉条目时自动补回，不会把已有版本号刷没。
 

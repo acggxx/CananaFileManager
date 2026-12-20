@@ -56,7 +56,7 @@ sh stop.sh                # 停止服务
 ## 版本说明
 
 CananaFileManager 是纯中文独立版本：界面、文档、说明都只有中文，图标文字为 CFM，
-版本号从 1.0.0 起算（当前 1.0.1，基于主线 2.6），1.0.1 起带「🛒 商店管理」。
+版本号从 1.0.0 起算（当前 1.0.2，基于主线 2.6），1.0.1 起带「🛒 商店管理」。
 完整功能说明见
 [CananaFileManager/README.md](CananaFileManager/README.md) 与根目录 [README.md](README.md)。
 

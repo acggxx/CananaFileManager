@@ -3,7 +3,9 @@
 
 在线目录来自 BananaLinux 仓库（zjz1012/BananaLinux）的 store/catalog.json，安装 / 更新 /
 卸载与刷新目录交给 BananaOS 自带的商店管理器（/usr/share/banana/apps/store/rocknixds-store，
-RNDS_STORE_PLATFORM=banana），所以下载地址、校验、布局与掌机菜单里的 Store 完全一致。
+RNDS_STORE_PLATFORM=banana），所以校验、布局与掌机菜单里的 Store 完全一致。
+安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再直连，下载期间实时汇报
+进度与速度；pinned 直链应用也先下载校验，再借临时商店目录交给 CLI 安装。
 
 页面：
   /store?root=...            商店管理页（在线商店 + 本地应用）
@@ -15,6 +17,7 @@ RNDS_STORE_PLATFORM=banana），所以下载地址、校验、布局与掌机菜
   /api/store/icon?id=...     应用图标（商店缓存或在线拉取）
   /api/store/shot?id=...&i=0 应用截图
 """
+import hashlib
 import html
 import json
 import os
@@ -42,6 +45,11 @@ LATEST_CACHE = os.path.join(STORE_DATA, "latest.json")
 PACKAGED_CATALOG = "/usr/share/banana/apps/store/catalog.json"
 DEFAULT_CATALOG_URL = "https://raw.githubusercontent.com/Bananalinux/BananaLinux/main/store/catalog.json"
 RAW_BASE = os.environ.get("CFM_STORE_RAW") or DEFAULT_CATALOG_URL.rsplit("/", 1)[0]
+API_TEMPLATE = os.environ.get("CFM_STORE_API") or "https://api.github.com/repos/{repo}/releases?per_page=100"
+DOWNLOAD_TEMPLATE = os.environ.get("CFM_STORE_DOWNLOAD") or "https://github.com/{repo}/releases/download/{tag}/{asset}"
+DEFAULT_MIRRORS = ["https://gh-proxy.com/", "https://ghfast.top/"]
+GITHUB_HOSTS = ("github.com", "api.github.com", "raw.githubusercontent.com",
+                "objects.githubusercontent.com", "release-assets.githubusercontent.com", "codeload.github.com")
 CLI_CANDIDATES = [
     os.environ.get("CFM_STORE_CLI", ""),
     "/usr/share/banana/apps/store/rocknixds-store",
@@ -99,11 +107,13 @@ def _find_cli():
     return None
 
 
-def _cli_env():
+def _cli_env(extra=None):
     e = dict(os.environ)
     e["RNDS_STORE_PLATFORM"] = "banana"
     e["PYTHONIOENCODING"] = "utf-8"
     e["PYTHONUNBUFFERED"] = "1"
+    if extra:
+        e.update(extra)
     return e
 
 
@@ -205,7 +215,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.1"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.2"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -215,7 +225,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
         except Exception:
             pass
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.1"})
+        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.2"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read(limit + 1)
             return data if len(data) <= limit else None
@@ -454,6 +464,7 @@ _JOB_LOCK = threading.Lock()
 _JOB = {
     "id": 0, "action": "", "app": "", "name": "", "state": "idle",
     "steps": [], "result": "", "error": "", "t0": 0.0, "t1": 0.0,
+    "dl": {"active": False, "done": 0, "total": 0, "pct": 0, "speed": 0, "source": "", "phase": ""},
 }
 
 
@@ -461,6 +472,7 @@ def _job_snapshot():
     with _JOB_LOCK:
         j = dict(_JOB)
         j["steps"] = [dict(s) for s in _JOB["steps"]]
+        j["dl"] = dict(_JOB["dl"])
         t_end = j["t1"] or time.time()
         j["elapsed"] = round(max(0.0, t_end - j["t0"]), 1) if j["t0"] else 0.0
         return j
@@ -483,8 +495,9 @@ def _start_job(action, ident, name, cmd):
         _JOB.update({
             "id": _JOB_ID, "action": action, "app": ident, "name": name, "state": "running",
             "steps": [], "result": "", "error": "", "t0": time.time(), "t1": 0.0,
+            "dl": {"active": False, "done": 0, "total": 0, "pct": 0, "speed": 0, "source": "", "phase": ""},
         })
-        th = threading.Thread(target=_job_worker, args=(action, cmd), daemon=True)
+        th = threading.Thread(target=_job_worker, args=(action, cmd, ident), daemon=True)
         th.start()
     return True, ""
 
@@ -544,9 +557,304 @@ def _job_finish(state, result="", error=""):
         _JOB["result"] = result
         _JOB["error"] = error
         _JOB["t1"] = time.time()
+        _JOB["dl"]["active"] = False
+        if state == "fail" and _JOB["dl"].get("phase") == "download":
+            _JOB["dl"]["phase"] = "fail"
 
 
-def _job_worker(action, cmd):
+# ---------- 下载：镜像优先、直连兜底，带进度与速度 ----------
+def _vkey(v):
+    return [int(x) for x in re.findall(r"\d+", v or "")]
+
+
+def _newer(a, b):
+    return _vkey(a) > _vkey(b)
+
+
+def _mirror_prefixes():
+    raw = os.environ.get("CFM_STORE_MIRRORS")
+    items = DEFAULT_MIRRORS if raw is None else [x.strip() for x in raw.split(",") if x.strip()]
+    out = []
+    for p in items:
+        p = p if p.endswith("/") else p + "/"
+        host = urllib.parse.urlparse(p).hostname or p
+        out.append((host, p))
+    return out
+
+
+def _mirrors_for(url):
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host not in GITHUB_HOSTS and os.environ.get("CFM_STORE_MIRRORS") is None:
+        return []
+    return _mirror_prefixes()
+
+
+def _fetch_releases(repo):
+    """GitHub releases 列表：先走镜像 API，不通再直连；返回 (list, 来源标签) 或 (None, '')。"""
+    api = API_TEMPLATE.format(repo=repo)
+    cands = [("镜像 " + host, prefix + api) for host, prefix in _mirrors_for(api)] + [("直连", api)]
+    for label, url in cands:
+        body = _fetch(url, timeout=20, limit=4 << 20)
+        if not body:
+            continue
+        try:
+            lst = json.loads(body.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if isinstance(lst, list) and lst:
+            return lst, label
+    return None, ""
+
+
+def _resolve_release(app):
+    """按商店 CLI 的规则找出最新 release（GitHub 发布型应用）；找不到或非此类应用返回 None。"""
+    rel = app.get("release") or {}
+    if rel.get("url"):
+        return None
+    repo, prefix, asset_t = rel.get("github"), rel.get("tag_prefix"), rel.get("asset")
+    if not (repo and prefix and asset_t):
+        return None
+    lst, _label = _fetch_releases(repo)
+    if not lst:
+        return None
+    best = None
+    for r in lst:
+        t = r.get("tag_name") or ""
+        if r.get("draft") or not t.startswith(prefix):
+            continue
+        v = t[len(prefix):]
+        if not re.match(r"^[0-9]+(\.[0-9]+)*$", v):
+            continue
+        if best and not _newer(v, best["version"]):
+            continue
+        name = asset_t.format(version=v)
+        size, sha = 0, ""
+        for a in r.get("assets") or []:
+            if a.get("name") == name:
+                try:
+                    size = int(a.get("size") or 0)
+                except (TypeError, ValueError):
+                    size = 0
+                dg = str(a.get("digest") or "")
+                if re.match(r"^sha256:[0-9a-fA-F]{64}$", dg):
+                    sha = dg[7:].lower()
+        best = {"version": v, "tag": t, "asset": name, "size": size, "sha256": sha,
+                "url": DOWNLOAD_TEMPLATE.format(repo=repo, tag=t, asset=name)}
+    return best
+
+
+def _file_url(path):
+    p = os.path.abspath(path).replace(os.sep, "/")
+    if not p.startswith("/"):
+        p = "/" + p
+    return "file://" + urllib.parse.quote(p, safe="/:~")
+
+
+def _pinned_release(app):
+    """pinned 直链应用（release.url + version + sha256）：返回与 _resolve_release 相同结构的下载信息。"""
+    rel = app.get("release") or {}
+    url, ver = rel.get("url"), rel.get("version")
+    sha = (rel.get("sha256") or "").lower()
+    if not (url and ver and sha):
+        return None
+    url = url if re.match(r"^[a-z]+://", url) else _raw_url(url)
+    name = os.path.basename(urllib.parse.urlparse(url).path) or ("pkg-" + str(ver))
+    try:
+        size = int(rel.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return {"version": str(ver), "tag": str(ver), "asset": name, "size": size,
+            "sha256": sha, "url": url, "pinned": True}
+
+
+def _write_pinned_catalog(ident, pkg_url, dest_dir):
+    """为 pinned 应用准备一份临时商店目录：把它的下载地址换成已下好的本地文件，CLI 用 RNDS_STORE_DATA 读取。"""
+    cat = _load_catalog()
+    apps = []
+    hit = False
+    for a in cat.get("apps", []):
+        if not isinstance(a, dict):
+            continue
+        b = json.loads(json.dumps(a))
+        if b.get("id") == ident:
+            rel = b.get("release") if isinstance(b.get("release"), dict) else {}
+            rel["url"] = pkg_url
+            b["release"] = rel
+            hit = True
+        apps.append(b)
+    if not hit:
+        return False
+    out = dict(cat)
+    out["apps"] = apps
+    out.pop("_from", None)
+    try:
+        shutil.rmtree(dest_dir, ignore_errors=True)
+        os.makedirs(dest_dir)
+        with open(os.path.join(dest_dir, "catalog.json"), "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False)
+        src_media = os.path.join(STORE_DATA, "media")
+        if os.path.isdir(src_media):
+            try:
+                os.symlink(src_media, os.path.join(dest_dir, "media"))
+            except OSError:
+                pass
+        return True
+    except OSError:
+        return False
+
+
+def _download_candidates(url):
+    cands = [("镜像 " + host, prefix + url) for host, prefix in _mirrors_for(url)]
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    label = "直连 GitHub" if host in GITHUB_HOSTS else "直连"
+    cands.append((label, url))
+    return cands
+
+
+def _dl_set(**kw):
+    with _JOB_LOCK:
+        _JOB["dl"].update(kw)
+
+
+def _sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _curl_download(url, dest, total, source, timeout=1800):
+    """用 curl 下载到 dest（.part 中转），期间持续更新任务进度与速度。返回 (ok, 字节数或错误信息)。"""
+    tmp = dest + ".part"
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    cmd = ["curl", "-fSL", "--connect-timeout", "6", "--speed-time", "25", "--speed-limit", "2048",
+           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.2", "-o", tmp, url]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        return False, str(e)
+    t0 = time.time()
+    last_t, last_sz, speed, last_emit = t0, 0, 0.0, 0.0
+    while proc.poll() is None:
+        time.sleep(0.25)
+        try:
+            sz = os.path.getsize(tmp)
+        except OSError:
+            sz = 0
+        now = time.time()
+        if now - last_t >= 0.6:
+            sp = max(0.0, (sz - last_sz) / (now - last_t))
+            speed = sp if speed <= 0 else speed * 0.6 + sp * 0.4
+            last_t, last_sz = now, sz
+        if now - last_emit >= 0.4:
+            last_emit = now
+            pct = min(100.0, sz * 100.0 / total) if total > 0 else 0.0
+            _dl_set(active=True, done=sz, total=total or 0, pct=pct, speed=speed, source=source, phase="download")
+        if now - t0 > timeout + 30:
+            proc.kill()
+            break
+    rc = proc.wait()
+    if rc != 0:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False, "curl 退出码 %d" % rc
+    try:
+        sz = os.path.getsize(tmp)
+    except OSError:
+        sz = 0
+    if sz <= 0:
+        return False, "下载文件为空"
+    os.replace(tmp, dest)
+    return True, sz
+
+
+def _stage_package(ident, rel):
+    """把安装包下载到本地：镜像优先，失败换下一个，最后走直连；校验大小与 GitHub 公布的 sha256。"""
+    work = os.path.join(STORE_DATA, ".cfm-dl-" + ident)
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+    pkg = os.path.join(work, "pkg")
+    total = int(rel.get("size") or 0)
+    errs = []
+    for label, url in _download_candidates(rel["url"]):
+        _dl_set(active=True, done=0, total=total, pct=0, speed=0, source=label, phase="download")
+        ok, res = _curl_download(url, pkg, total, label)
+        if not ok:
+            errs.append("%s（%s）" % (label, res))
+            continue
+        size = res
+        if total > 0 and size != total:
+            errs.append("%s（大小不符 %s/%s）" % (label, _human(size), _human(total)))
+            continue
+        sha = _sha256_file(pkg)
+        want = (rel.get("sha256") or "").lower()
+        if want and sha != want:
+            errs.append("%s（校验不一致）" % label)
+            continue
+        api_file = os.path.join(work, "releases.json")
+        lst = [{
+            "tag_name": rel["tag"], "name": rel["tag"], "draft": False, "prerelease": False, "body": "",
+            "assets": [{"name": rel["asset"], "size": size, "digest": "sha256:" + sha}],
+        }]
+        try:
+            with open(api_file, "w", encoding="utf-8") as f:
+                json.dump(lst, f, ensure_ascii=False)
+        except OSError as e:
+            return {"ok": False, "errs": errs + ["写入临时文件失败：%s" % e], "work": work}
+        return {"ok": True, "pkg": pkg, "api": api_file, "work": work, "size": size,
+                "total": total or size, "sha": sha, "source": label, "errs": errs}
+    return {"ok": False, "errs": errs, "work": work}
+
+
+class _PkgWatcher(threading.Thread):
+    """CLI 自己下载时（pinned 直链 / 兜底）：盯着 .work-<id>/pkg 的增长，换算进度与速度。"""
+
+    def __init__(self, ident, total):
+        super().__init__(daemon=True)
+        self.ident = ident
+        self.total = int(total or 0)
+        self.stop_evt = threading.Event()
+
+    def run(self):
+        p = os.path.join(STORE_DATA, ".work-" + self.ident, "pkg")
+        last_t, last_sz, speed = time.time(), 0, 0.0
+        while not self.stop_evt.wait(0.35):
+            try:
+                sz = os.path.getsize(p)
+            except OSError:
+                sz = 0
+            now = time.time()
+            if sz <= 0:
+                continue
+            if now - last_t >= 0.6:
+                sp = max(0.0, (sz - last_sz) / (now - last_t))
+                speed = sp if speed <= 0 else speed * 0.6 + sp * 0.4
+                last_t, last_sz = now, sz
+            pct = min(100.0, sz * 100.0 / self.total) if self.total > 0 else 0.0
+            _dl_set(active=True, done=sz, total=self.total, pct=pct, speed=speed, source="直连下载", phase="download")
+
+    def stop(self):
+        self.stop_evt.set()
+
+
+def _job_worker(action, cmd, ident=""):
+    try:
+        _job_worker_main(action, cmd, ident)
+    except Exception as e:
+        if ident:
+            shutil.rmtree(os.path.join(STORE_DATA, ".cfm-dl-" + ident), ignore_errors=True)
+            shutil.rmtree(os.path.join(STORE_DATA, ".cfm-cli-" + ident), ignore_errors=True)
+        if _job_snapshot().get("state") == "running":
+            _job_finish("fail", error="商店任务执行出错：%s" % e)
+
+
+def _job_worker_main(action, cmd, ident=""):
     saw_done = False
     done_val = ""
     fail_msg = ""
@@ -554,18 +862,78 @@ def _job_worker(action, cmd):
     saw_offline = False
     err = ""
     old_latest = {}
+    extra_env = None
+    pre_downloaded = False
+    work_dir = ""
+    cli_data = ""
+    watcher = None
+    dl_t0 = 0.0
     if action == "refresh":
         old_latest = _snapshot_latest()
         _job_add_step("info", "正在连接 GitHub 检查各应用版本…（网络慢时可能要等一两分钟）")
+    elif action in ("install", "update") and ident:
+        app = _catalog_map().get(ident) or {}
+        have, expect = "", 0
+        try:
+            rows, _d, _n, _s, _e = _cli_list()
+            row = next((a for a in (rows or []) if a.get("id") == ident), None)
+            if row:
+                have, expect = row.get("have") or "", int(row.get("size") or 0)
+        except Exception:
+            pass
+        rel = None
+        pinned = False
+        if app:
+            rel = _resolve_release(app)
+            if rel is None:
+                rel = _pinned_release(app)
+                pinned = bool(rel)
+        if rel and not (have and not _newer(rel["version"], have)):
+            _job_add_step("info", "正在下载 %s（%s）…" % (rel["version"], _human(rel.get("size") or 0) or "大小未知"))
+            dl_t0 = time.time()
+            st = _stage_package(ident, rel)
+            work_dir = st.get("work") or ""
+            if not st.get("ok"):
+                detail = "；".join((st.get("errs") or [])[-2:])
+                _job_finish("fail", error="下载失败：镜像都不可用，直连 GitHub 也没成功" + ("（%s）" % detail if detail else ""))
+                shutil.rmtree(work_dir, ignore_errors=True)
+                return
+            pre_downloaded = True
+            if pinned:
+                cli_data = os.path.join(STORE_DATA, ".cfm-cli-" + ident)
+                if not _write_pinned_catalog(ident, _file_url(st["pkg"]), cli_data):
+                    _job_finish("fail", error="下载失败：无法准备本地安装包")
+                    shutil.rmtree(work_dir, ignore_errors=True)
+                    shutil.rmtree(cli_data, ignore_errors=True)
+                    return
+                extra_env = {"RNDS_STORE_DATA": cli_data}
+            else:
+                extra_env = {"RNDS_STORE_API": _file_url(st["api"]), "RNDS_STORE_DOWNLOAD": _file_url(st["pkg"])}
+            tried = st.get("errs") or []
+            secs = max(0.1, time.time() - dl_t0)
+            avg = st["size"] / secs
+            _dl_set(active=False, done=st["size"], total=st["total"], pct=100.0, speed=0,
+                    source=st["source"], phase="done")
+            _job_add_step("info", "已通过%s下载 %s（%s，平均 %s）" % (
+                st["source"], rel["version"], _human(st["size"]), _human(avg) + ("/s" if avg >= 1 else "")))
+            if tried:
+                _job_add_step("info", "前面的下载源不可用：" + "；".join(tried))
+        else:
+            # pinned 直链 / 内置应用 / 版本已是最新：交给商店 CLI 处理；若它在下载，盯住包文件显示进度
+            watcher = _PkgWatcher(ident, expect)
+            watcher.start()
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, env=_cli_env())
+                                stdin=subprocess.DEVNULL, env=_cli_env(extra_env))
         for raw in iter(proc.stdout.readline, b""):
             line = raw.decode("utf-8", "replace").strip()
             if not line:
                 continue
             if line.startswith("STEP "):
-                _job_add_step("step", _step_zh(line[5:]))
+                step_msg = line[5:]
+                if pre_downloaded and step_msg.startswith("Downloading "):
+                    continue
+                _job_add_step("step", _step_zh(step_msg))
             elif line == "DONE" or line.startswith("DONE "):
                 saw_done = True
                 done_val = line[5:].strip()
@@ -579,6 +947,13 @@ def _job_worker(action, cmd):
     except Exception as e:
         err = str(e)
         rc = -1
+    finally:
+        if watcher is not None:
+            watcher.stop()
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        if cli_data:
+            shutil.rmtree(cli_data, ignore_errors=True)
 
     if action == "refresh":
         if saw_ok and rc == 0:
@@ -593,6 +968,12 @@ def _job_worker(action, cmd):
         else:
             _job_finish("fail", error=err or "刷新失败（退出码 %s）" % rc)
         return
+
+    if watcher is not None:
+        with _JOB_LOCK:
+            d = _JOB["dl"]
+            if d.get("phase") == "download" and d.get("done", 0) > 0:
+                d.update({"active": False, "phase": "done", "pct": 100.0 if not d.get("total") or d["done"] >= d["total"] else d.get("pct", 0), "speed": 0})
 
     if saw_done:
         if action == "remove":
@@ -974,6 +1355,11 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 .spin.fail{border-color:var(--badline);border-top-color:var(--bad);animation:none;position:relative}
 .spin.fail::after{content:"✕";position:absolute;inset:-4px 0 0 3px;font-size:12px;color:var(--bad);font-weight:700}
 @keyframes sp{to{transform:rotate(360deg)}}
+.jdl{margin:9px 0 3px}
+.jdlbar{height:10px;border-radius:6px;background:var(--soft);border:1px solid var(--softline);overflow:hidden}
+.jdlbar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--ok));transition:width .3s linear}
+.jdl.done .jdlbar>i{background:var(--ok)}
+.jdltext{margin-top:4px;font-size:12px;color:var(--chiptext);line-height:1.6;font-variant-numeric:tabular-nums;word-break:break-word}
 .jsteps{overflow:auto;max-height:46vh;margin:10px 0 4px;padding:9px 11px;border-radius:10px;background:var(--soft);border:1px solid var(--softline);font-size:12.5px;line-height:1.8;color:var(--chiptext)}
 .jstep{padding:1px 0;word-break:break-word}
 .jstep.dim{opacity:.7}
@@ -1005,7 +1391,7 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 <div class="card hero">
  <div>
   <h2>🛒 商店管理</h2>
-  <div class="hint">管理掌机上的商店应用；在线目录来自 BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录，下载、校验与安装交给掌机自带的商店管理器完成。</div>
+  <div class="hint">管理掌机上的商店应用；在线目录来自 BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录。安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再走直连，下载时实时显示进度与速度；校验与安装交给掌机自带的商店管理器完成。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -1056,6 +1442,7 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
  <div class="dlg jobdlg">
   <div class="jobhead"><span id="jobSpin" class="spin"></span><h3 id="jobTitle">正在处理…</h3></div>
   <div id="jobApp" class="jobapp"></div>
+  <div id="jobDl" class="jdl" style="display:none"><div class="jdlbar"><i id="jobDlFill"></i></div><div id="jobDlText" class="jdltext"></div></div>
   <div id="jobSteps" class="jsteps"></div>
   <div id="jobState" class="jstate"></div>
   <div class="jfoot"><span id="jobElapsed" class="jelap"></span><button id="jobClose" class="btn pri" style="display:none" onclick="closeJob()">关闭</button></div>
@@ -1347,11 +1734,38 @@ function renderElapsed(){
  var m=Math.floor(sec/60), s=Math.floor(sec%60);
  $('jobElapsed').textContent=(JOB.state==='running'?'已用时 ':'耗时 ')+(m?m+' 分 ':'')+s+' 秒';
 }
+function fmtSize(n){
+ n=Number(n)||0;
+ if(n<=0) return '0 B';
+ var u=['B','KB','MB','GB'],i=0;
+ while(n>=1024&&i<u.length-1){n/=1024;i++}
+ return (i===0?String(Math.round(n)):n.toFixed(n>=100?0:(n>=10?1:2)))+' '+u[i];
+}
+function renderDl(j){
+ var box=$('jobDl'), dl=(j&&j.dl)||{};
+ var show=(j&&j.state==='running'&&dl.active)||dl.phase==='done';
+ if(!show){ box.style.display='none'; return; }
+ box.style.display='';
+ var pct=dl.total>0?Math.max(0,Math.min(100,Number(dl.pct)||0)):(dl.done>0?100:0);
+ if(dl.phase==='done') pct=100;
+ $('jobDlFill').style.width=pct.toFixed(1)+'%';
+ box.className='jdl'+(dl.phase==='done'?' done':'');
+ var txt;
+ if(dl.phase==='done'){
+  txt='✓ 已下载 '+fmtSize(dl.done)+(dl.source?' · 来源：'+dl.source:'');
+ } else {
+  txt='正在下载 '+(dl.total>0?(fmtSize(dl.done)+' / '+fmtSize(dl.total)+' · '+pct.toFixed(0)+'%'):fmtSize(dl.done));
+  if(dl.speed>0) txt+=' · '+fmtSize(dl.speed)+'/s';
+  if(dl.source) txt+=' · '+dl.source;
+ }
+ $('jobDlText').textContent=txt;
+}
 function renderJob(){
  if(!JOB) return;
  var j=JOB;
  $('jobTitle').textContent=jobTitle(j);
  $('jobApp').textContent=j.action==='refresh'?'在线目录：BananaLinux 仓库（zjz1012/BananaLinux）的商店应用目录':((j.app?'应用 ID：'+j.app:''));
+ renderDl(j);
  var steps='';
  if(j.steps&&j.steps.length){
   steps=j.steps.map(function(s,i){
