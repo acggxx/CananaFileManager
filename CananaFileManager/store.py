@@ -13,6 +13,7 @@ RNDS_STORE_PLATFORM=banana），所以校验、布局与掌机菜单里的 Store
   /api/store/list            在线目录 + 本地应用列表
   /api/store/run?action=...  刷新目录 / 安装 / 更新 / 卸载（后台任务）
   /api/store/job             当前后台任务进度
+  /api/store/cancel          取消正在进行的下载 / 刷新目录
   /api/store/local_remove?dir=...  删除未收录在商店目录里的本地应用目录
   /api/store/icon?id=...     应用图标（商店缓存或在线拉取）
   /api/store/shot?id=...&i=0 应用截图
@@ -23,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -215,7 +217,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.3"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.4"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -225,7 +227,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
         except Exception:
             pass
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.3"})
+        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.4"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read(limit + 1)
             return data if len(data) <= limit else None
@@ -463,9 +465,13 @@ def _extra_image(ident):
 _JOB_LOCK = threading.Lock()
 _JOB = {
     "id": 0, "action": "", "app": "", "name": "", "state": "idle",
+    "stage": "", "cancel_requested": False,
     "steps": [], "result": "", "error": "", "t0": 0.0, "t1": 0.0,
     "dl": {"active": False, "done": 0, "total": 0, "pct": 0, "speed": 0, "source": "", "phase": ""},
 }
+_JOB_CANCEL = None      # 当前任务的取消事件（_job_worker 轮询它）
+_JOB_THREAD = None      # 当前任务线程，取消接口等它收尾
+_JOB_PROCS = []         # 当前任务启动的子进程（curl / 商店 CLI），取消时结束整组
 
 
 def _job_snapshot():
@@ -487,17 +493,23 @@ _JOB_ACTIONS = {
 
 
 def _start_job(action, ident, name, cmd):
-    global _JOB_ID
+    global _JOB_ID, _JOB_CANCEL, _JOB_THREAD
     with _JOB_LOCK:
         if _JOB["state"] == "running":
             return False, "已有商店任务正在进行，请等它结束"
         _JOB_ID = _JOB.get("id", 0) + 1
+        evt = threading.Event()
         _JOB.update({
             "id": _JOB_ID, "action": action, "app": ident, "name": name, "state": "running",
+            "stage": "refresh" if action == "refresh" else "prepare",
+            "cancel_requested": False,
             "steps": [], "result": "", "error": "", "t0": time.time(), "t1": 0.0,
             "dl": {"active": False, "done": 0, "total": 0, "pct": 0, "speed": 0, "source": "", "phase": ""},
         })
-        th = threading.Thread(target=_job_worker, args=(action, cmd, ident), daemon=True)
+        _JOB_CANCEL = evt
+        _JOB_PROCS[:] = []
+        th = threading.Thread(target=_job_worker, args=(action, cmd, ident, evt), daemon=True)
+        _JOB_THREAD = th
         th.start()
     return True, ""
 
@@ -551,6 +563,48 @@ def _job_add_step(kind, text):
         _JOB["steps"].append({"kind": kind, "text": text})
 
 
+def _job_set_stage(stage):
+    with _JOB_LOCK:
+        _JOB["stage"] = stage
+
+
+def _job_enter_stage(stage, cancel_evt=None):
+    """切换阶段；取消与进入安装阶段在同一把锁下判定，避免点了取消却刚好开始安装。"""
+    with _JOB_LOCK:
+        if cancel_evt is not None and cancel_evt.is_set():
+            return False
+        _JOB["stage"] = stage
+        return True
+
+
+def _proc_register(proc):
+    with _JOB_LOCK:
+        _JOB_PROCS.append(proc)
+
+
+def _proc_unregister(proc):
+    with _JOB_LOCK:
+        try:
+            _JOB_PROCS.remove(proc)
+        except ValueError:
+            pass
+
+
+def _stop_proc(proc, hard=False):
+    """结束下载 / 商店 CLI 及其子进程（两者都在 POSIX 下用新会话启动，按进程组杀）。"""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL if hard else signal.SIGTERM)
+        elif hard:
+            proc.kill()
+        else:
+            proc.terminate()
+    except OSError:
+        pass
+
+
 def _job_finish(state, result="", error=""):
     with _JOB_LOCK:
         _JOB["state"] = state
@@ -558,8 +612,47 @@ def _job_finish(state, result="", error=""):
         _JOB["error"] = error
         _JOB["t1"] = time.time()
         _JOB["dl"]["active"] = False
-        if state == "fail" and _JOB["dl"].get("phase") == "download":
-            _JOB["dl"]["phase"] = "fail"
+        if state in ("fail", "canceled") and _JOB["dl"].get("phase") == "download":
+            _JOB["dl"]["phase"] = state
+        if state != "running":
+            _JOB["cancel_requested"] = False
+
+
+def _cancel_job():
+    """取消正在下载 / 刷新目录的任务；下载完进入安装阶段后不打断，免得装到一半。"""
+    with _JOB_LOCK:
+        state = _JOB["state"]
+        stage = _JOB.get("stage") or ""
+        evt = _JOB_CANCEL
+        procs = [p for p in _JOB_PROCS if p.poll() is None]
+        if state == "running" and stage in ("download", "refresh"):
+            _JOB["cancel_requested"] = True
+            _JOB["steps"].append({"kind": "info", "text": "正在取消…"})
+            ok, err = True, ""
+        else:
+            ok, err = False, ""
+    if state != "running":
+        return _json({"ok": False, "error": "没有正在进行的商店任务", "job": _job_snapshot()}, 409)
+    if not ok:
+        if stage == "prepare":
+            err = "正在查找版本，请稍候再试"
+        else:
+            err = "安装包已下载完，正在安装 / 写入菜单，请等它完成"
+        return _json({"ok": False, "error": err, "job": _job_snapshot()}, 409)
+    if evt is not None:
+        evt.set()
+    for p in procs:
+        _stop_proc(p)
+    th = _JOB_THREAD
+    if th is not None and th is not threading.current_thread():
+        th.join(1.2)
+        if th.is_alive():
+            with _JOB_LOCK:
+                procs = [p for p in _JOB_PROCS if p.poll() is None]
+            for p in procs:
+                _stop_proc(p, hard=True)
+            th.join(1.0)
+    return _json({"ok": True, "job": _job_snapshot()})
 
 
 # ---------- 下载：镜像优先、直连兜底，带进度与速度 ----------
@@ -724,7 +817,7 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
-def _curl_download(url, dest, total, source, timeout=1800):
+def _curl_download(url, dest, total, source, timeout=1800, cancel_evt=None):
     """用 curl 下载到 dest（.part 中转），期间持续更新任务进度与速度。返回 (ok, 字节数或错误信息)。"""
     tmp = dest + ".part"
     try:
@@ -732,32 +825,54 @@ def _curl_download(url, dest, total, source, timeout=1800):
     except OSError:
         pass
     cmd = ["curl", "-fSL", "--connect-timeout", "6", "--speed-time", "25", "--speed-limit", "2048",
-           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.3", "-o", tmp, url]
+           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.4", "-o", tmp, url]
+    kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name == "posix":
+        kw["start_new_session"] = True
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        proc = subprocess.Popen(cmd, **kw)
     except OSError as e:
         return False, str(e)
+    _proc_register(proc)
+    canceled = False
     t0 = time.time()
     last_t, last_sz, speed, last_emit = t0, 0, 0.0, 0.0
-    while proc.poll() is None:
-        time.sleep(0.25)
+    try:
+        while proc.poll() is None:
+            if cancel_evt is not None and cancel_evt.is_set():
+                canceled = True
+                _stop_proc(proc)
+                break
+            time.sleep(0.25)
+            try:
+                sz = os.path.getsize(tmp)
+            except OSError:
+                sz = 0
+            now = time.time()
+            if now - last_t >= 0.6:
+                sp = max(0.0, (sz - last_sz) / (now - last_t))
+                speed = sp if speed <= 0 else speed * 0.6 + sp * 0.4
+                last_t, last_sz = now, sz
+            if now - last_emit >= 0.4:
+                last_emit = now
+                pct = min(100.0, sz * 100.0 / total) if total > 0 else 0.0
+                _dl_set(active=True, done=sz, total=total or 0, pct=pct, speed=speed, source=source, phase="download")
+            if now - t0 > timeout + 30:
+                proc.kill()
+                break
+        rc = proc.wait()
+    finally:
+        _proc_unregister(proc)
+    if canceled or (cancel_evt is not None and cancel_evt.is_set()):
         try:
-            sz = os.path.getsize(tmp)
-        except OSError:
-            sz = 0
-        now = time.time()
-        if now - last_t >= 0.6:
-            sp = max(0.0, (sz - last_sz) / (now - last_t))
-            speed = sp if speed <= 0 else speed * 0.6 + sp * 0.4
-            last_t, last_sz = now, sz
-        if now - last_emit >= 0.4:
-            last_emit = now
-            pct = min(100.0, sz * 100.0 / total) if total > 0 else 0.0
-            _dl_set(active=True, done=sz, total=total or 0, pct=pct, speed=speed, source=source, phase="download")
-        if now - t0 > timeout + 30:
             proc.kill()
-            break
-    rc = proc.wait()
+        except OSError:
+            pass
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False, "canceled"
     if rc != 0:
         try:
             os.remove(tmp)
@@ -774,7 +889,7 @@ def _curl_download(url, dest, total, source, timeout=1800):
     return True, sz
 
 
-def _stage_package(ident, rel):
+def _stage_package(ident, rel, cancel_evt=None):
     """把安装包下载到本地：镜像优先，失败换下一个，最后走直连；校验大小与 GitHub 公布的 sha256。"""
     work = os.path.join(STORE_DATA, ".cfm-dl-" + ident)
     shutil.rmtree(work, ignore_errors=True)
@@ -782,10 +897,17 @@ def _stage_package(ident, rel):
     pkg = os.path.join(work, "pkg")
     total = int(rel.get("size") or 0)
     errs = []
+    _job_set_stage("download")
     for label, url in _download_candidates(rel["url"]):
+        if cancel_evt is not None and cancel_evt.is_set():
+            _dl_set(active=False, speed=0)
+            return {"ok": False, "canceled": True, "errs": errs, "work": work}
         _dl_set(active=True, done=0, total=total, pct=0, speed=0, source=label, phase="download")
-        ok, res = _curl_download(url, pkg, total, label)
+        ok, res = _curl_download(url, pkg, total, label, cancel_evt=cancel_evt)
         if not ok:
+            if res == "canceled" or (cancel_evt is not None and cancel_evt.is_set()):
+                _dl_set(active=False, speed=0)
+                return {"ok": False, "canceled": True, "errs": errs, "work": work}
             errs.append("%s（%s）" % (label, res))
             continue
         size = res
@@ -797,6 +919,9 @@ def _stage_package(ident, rel):
         if want and sha != want:
             errs.append("%s（校验不一致）" % label)
             continue
+        if cancel_evt is not None and cancel_evt.is_set():
+            _dl_set(active=False, speed=0)
+            return {"ok": False, "canceled": True, "errs": errs, "work": work}
         api_file = os.path.join(work, "releases.json")
         lst = [{
             "tag_name": rel["tag"], "name": rel["tag"], "draft": False, "prerelease": False, "body": "",
@@ -817,12 +942,12 @@ class _PkgWatcher(threading.Thread):
 
     def __init__(self, ident, total):
         super().__init__(daemon=True)
-        self.ident = ident
+        self.app_id = ident
         self.total = int(total or 0)
         self.stop_evt = threading.Event()
 
     def run(self):
-        p = os.path.join(STORE_DATA, ".work-" + self.ident, "pkg")
+        p = os.path.join(STORE_DATA, ".work-" + self.app_id, "pkg")
         last_t, last_sz, speed = time.time(), 0, 0.0
         while not self.stop_evt.wait(0.35):
             try:
@@ -843,18 +968,22 @@ class _PkgWatcher(threading.Thread):
         self.stop_evt.set()
 
 
-def _job_worker(action, cmd, ident=""):
+def _job_worker(action, cmd, ident="", cancel_evt=None):
     try:
-        _job_worker_main(action, cmd, ident)
+        _job_worker_main(action, cmd, ident, cancel_evt)
     except Exception as e:
         if ident:
             shutil.rmtree(os.path.join(STORE_DATA, ".cfm-dl-" + ident), ignore_errors=True)
             shutil.rmtree(os.path.join(STORE_DATA, ".cfm-cli-" + ident), ignore_errors=True)
+            shutil.rmtree(os.path.join(STORE_DATA, ".work-" + ident), ignore_errors=True)
         if _job_snapshot().get("state") == "running":
-            _job_finish("fail", error="商店任务执行出错：%s" % e)
+            if cancel_evt is not None and cancel_evt.is_set():
+                _job_finish("canceled", result="已取消任务")
+            else:
+                _job_finish("fail", error="商店任务执行出错：%s" % e)
 
 
-def _job_worker_main(action, cmd, ident=""):
+def _job_worker_main(action, cmd, ident="", cancel_evt=None):
     saw_done = False
     done_val = ""
     fail_msg = ""
@@ -891,16 +1020,28 @@ def _job_worker_main(action, cmd, ident=""):
         if rel and not (have and not _newer(rel["version"], have)):
             _job_add_step("info", "正在下载 %s（%s）…" % (rel["version"], _human(rel.get("size") or 0) or "大小未知"))
             dl_t0 = time.time()
-            st = _stage_package(ident, rel)
+            st = _stage_package(ident, rel, cancel_evt)
             work_dir = st.get("work") or ""
             if not st.get("ok"):
+                if st.get("canceled") or (cancel_evt is not None and cancel_evt.is_set()):
+                    shutil.rmtree(work_dir, ignore_errors=True)
+                    _job_finish("canceled", result="已取消下载")
+                    return
                 detail = "；".join((st.get("errs") or [])[-2:])
                 _job_finish("fail", error="下载失败：镜像都不可用，直连 GitHub 也没成功" + ("（%s）" % detail if detail else ""))
                 shutil.rmtree(work_dir, ignore_errors=True)
                 return
+            if cancel_evt is not None and cancel_evt.is_set():
+                shutil.rmtree(work_dir, ignore_errors=True)
+                _job_finish("canceled", result="已取消下载")
+                return
             pre_downloaded = True
             if pinned:
                 cli_data = os.path.join(STORE_DATA, ".cfm-cli-" + ident)
+                if cancel_evt is not None and cancel_evt.is_set():
+                    shutil.rmtree(work_dir, ignore_errors=True)
+                    _job_finish("canceled", result="已取消下载")
+                    return
                 if not _write_pinned_catalog(ident, _file_url(st["pkg"]), cli_data):
                     _job_finish("fail", error="下载失败：无法准备本地安装包")
                     shutil.rmtree(work_dir, ignore_errors=True)
@@ -920,11 +1061,40 @@ def _job_worker_main(action, cmd, ident=""):
                 _job_add_step("info", "前面的下载源不可用：" + "；".join(tried))
         else:
             # pinned 直链 / 内置应用 / 版本已是最新：交给商店 CLI 处理；若它在下载，盯住包文件显示进度
-            watcher = _PkgWatcher(ident, expect)
-            watcher.start()
+            if action in ("install", "update") and ident:
+                watcher = _PkgWatcher(ident, expect)
+                watcher.start()
+    if cancel_evt is not None and cancel_evt.is_set():
+        if watcher is not None:
+            watcher.stop()
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        if cli_data:
+            shutil.rmtree(cli_data, ignore_errors=True)
+        _dl_set(active=False, speed=0)
+        _job_finish("canceled", result="已取消刷新" if action == "refresh" else "已取消下载")
+        return
+    stage = "refresh" if action == "refresh" else ("download" if watcher is not None else "apply")
+    if not _job_enter_stage(stage, cancel_evt):
+        if watcher is not None:
+            watcher.stop()
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+        if cli_data:
+            shutil.rmtree(cli_data, ignore_errors=True)
+        _dl_set(active=False, speed=0)
+        _job_finish("canceled", result="已取消刷新" if action == "refresh" else "已取消下载")
+        return
+    proc = None
     try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                stdin=subprocess.DEVNULL, env=_cli_env(extra_env))
+        popen_kw = dict(stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL, env=_cli_env(extra_env))
+        if os.name == "posix":
+            popen_kw["start_new_session"] = True
+        proc = subprocess.Popen(cmd, **popen_kw)
+        _proc_register(proc)
+        if cancel_evt is not None and cancel_evt.is_set():
+            _stop_proc(proc)
         for raw in iter(proc.stdout.readline, b""):
             line = raw.decode("utf-8", "replace").strip()
             if not line:
@@ -948,12 +1118,22 @@ def _job_worker_main(action, cmd, ident=""):
         err = str(e)
         rc = -1
     finally:
+        if proc is not None:
+            _proc_unregister(proc)
         if watcher is not None:
             watcher.stop()
         if work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)
         if cli_data:
             shutil.rmtree(cli_data, ignore_errors=True)
+
+    if cancel_evt is not None and cancel_evt.is_set() and not saw_done and not saw_ok:
+        if ident:
+            shutil.rmtree(os.path.join(STORE_DATA, ".work-" + ident), ignore_errors=True)
+        _dl_set(active=False, speed=0)
+        _job_finish("canceled", result=("已取消刷新" if action == "refresh"
+                                         else ("已取消下载" if action in ("install", "update") else "已取消任务")))
+        return
 
     if action == "refresh":
         if saw_ok and rc == 0:
@@ -1226,6 +1406,8 @@ def api(path, q):
             return _run(q)
         if path == "/api/store/job":
             return _json({"ok": True, "job": _job_snapshot()})
+        if path == "/api/store/cancel":
+            return _cancel_job()
         if path == "/api/store/local_remove":
             return _local_remove(q)
     except Exception as e:
@@ -1354,6 +1536,8 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 .spin.ok::after{content:"✓";position:absolute;inset:-4px 0 0 2px;font-size:13px;color:var(--ok);font-weight:700}
 .spin.fail{border-color:var(--badline);border-top-color:var(--bad);animation:none;position:relative}
 .spin.fail::after{content:"✕";position:absolute;inset:-4px 0 0 3px;font-size:12px;color:var(--bad);font-weight:700}
+.spin.cancel{border-color:var(--softline);border-top-color:var(--muted);animation:none;position:relative}
+.spin.cancel::after{content:"■";position:absolute;inset:2px 0 0 3px;font-size:9px;color:var(--muted);font-weight:700}
 @keyframes sp{to{transform:rotate(360deg)}}
 .jdl{margin:9px 0 3px}
 .jdlbar{height:10px;border-radius:6px;background:var(--soft);border:1px solid var(--softline);overflow:hidden}
@@ -1367,7 +1551,9 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
 .jstate.on{display:block}
 .jstate.ok{background:var(--okbg);border:1px solid var(--okline);color:var(--ok)}
 .jstate.bad{background:var(--badbg);border:1px solid var(--badline);color:var(--bad)}
+.jstate.warn{background:var(--warnbg);border:1px solid var(--warnline);color:var(--warn)}
 .jfoot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px}
+.jacts{display:flex;align-items:center;gap:8px;margin-left:auto}
 .jelap{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 @media (max-width:700px){
  header{position:sticky;top:0;z-index:60;padding:8px 12px;gap:8px}
@@ -1445,7 +1631,7 @@ input[type=search]:focus{outline:2px solid var(--accent);outline-offset:-1px}
   <div id="jobDl" class="jdl" style="display:none"><div class="jdlbar"><i id="jobDlFill"></i></div><div id="jobDlText" class="jdltext"></div></div>
   <div id="jobSteps" class="jsteps"></div>
   <div id="jobState" class="jstate"></div>
-  <div class="jfoot"><span id="jobElapsed" class="jelap"></span><button id="jobClose" class="btn pri" style="display:none" onclick="closeJob()">关闭</button></div>
+  <div class="jfoot"><span id="jobElapsed" class="jelap"></span><div class="jacts"><button id="jobCancel" class="btn danger-ghost sm" style="display:none" onclick="cancelJob()">✕ 取消下载</button><button id="jobClose" class="btn pri" style="display:none" onclick="closeJob()">关闭</button></div></div>
  </div>
 </div>
 <div id="toast"></div>
@@ -1775,7 +1961,7 @@ function renderJob(){
   steps='<div class="jstep dim">处理中，请稍候…</div>';
  }
  $('jobSteps').innerHTML=steps;
- var sp=$('jobSpin'), st=$('jobState'), cl=$('jobClose');
+ var sp=$('jobSpin'), st=$('jobState'), cl=$('jobClose'), cb=$('jobCancel');
  if(j.state==='running'){
   sp.className='spin'; st.className='jstate'; st.textContent='';
   cl.style.display='none';
@@ -1783,10 +1969,21 @@ function renderJob(){
   sp.className='spin ok';
   st.className='jstate on ok'; st.textContent='✓ '+(j.result||'完成');
   cl.style.display='';
+ } else if(j.state==='canceled'){
+  sp.className='spin cancel';
+  st.className='jstate on warn'; st.textContent='■ '+(j.result||'已取消');
+  cl.style.display='';
  } else {
   sp.className='spin fail';
   st.className='jstate on bad'; st.textContent='✕ 失败：'+(j.error||'未知错误');
   cl.style.display='';
+ }
+ if(j.state==='running'&&(j.stage==='download'||j.stage==='refresh')){
+  cb.style.display='';
+  if(j.cancel_requested){ cb.disabled=true; cb.textContent='正在取消…'; }
+  else { cb.disabled=false; cb.textContent=(j.stage==='refresh'?'✕ 取消刷新':'✕ 取消下载'); }
+ } else {
+  cb.style.display='none'; cb.disabled=false;
  }
  if(j.state!=='running') stopElapsed();
  renderElapsed();
@@ -1811,6 +2008,19 @@ function closeJob(){
  $('jobMask').classList.remove('on');
  JOB=null; renderStats();
  load(false);
+}
+function cancelJob(){
+ if(!JOB||JOB.state!=='running') return;
+ var b=$('jobCancel'); if(b){ b.disabled=true; b.textContent='正在取消…'; }
+ jget('/api/store/cancel').then(function(r){
+  if(r.job){ JOB=r.job; renderJob(); }
+  if(!r.ok){ toast(r.error||'取消失败'); pollJob(); return; }
+  if(JOB&&JOB.state==='running'){ pollJob(); }
+ }).catch(function(err){
+  toast('取消失败：'+err);
+  if(b){ b.disabled=false; }
+  if(JOB&&JOB.state==='running'){ renderJob(); pollJob(); }
+ });
 }
 
 /* ---------- 启动 ---------- */

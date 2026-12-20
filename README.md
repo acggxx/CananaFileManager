@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.3**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.4**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -74,8 +74,8 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 - **在线商店**：应用卡片显示已装 / 最新版本，可安装、更新、卸载、查看详情与截图；右上角「🔄 刷新商店目录」联网刷新目录与最新版本
 - **本地应用**：查看已安装应用版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；未收录的本地目录会连同磁贴、菜单条目与图片一起清掉
-- **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），镜像不通自动切换直连；下载时弹窗显示进度条、已下载 / 总大小、百分比、实时速度与下载来源；pinned 直链应用同样先走镜像下载并校验大小与 sha256
-- **任务进度**：安装 / 更新 / 卸载 / 刷新在后台执行，弹窗显示下载进度 / 速度与实时步骤（查找版本 → 下载 → 校验 → 安装 → 写入菜单），失败给出中文原因（下载失败会列出各下载源的原因）
+- **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），镜像不通自动切换直连；下载时弹窗显示进度条、已下载 / 总大小、百分比、实时速度与下载来源；下载中弹窗右下角有「✕ 取消下载」按钮（刷新目录时为「✕ 取消刷新」），点了立即停止下载并清理 `.part` 与临时目录；pinned 直链应用同样先走镜像下载并校验大小与 sha256
+- **任务进度**：安装 / 更新 / 卸载 / 刷新在后台执行，弹窗显示下载进度 / 速度与实时步骤（查找版本 → 下载 → 校验 → 安装 → 写入菜单），失败给出中文原因（下载失败会列出各下载源的原因）；下载 / 刷新阶段可随时取消，安装包下完进入安装 / 写入菜单阶段后不可取消
 - **依赖**：需要 BananaOS 自带的商店管理器（`/usr/share/banana/apps/store/rocknixds-store`）；其它 Linux 环境仍可查看与清理本地目录
 
 ## 文件管理
@@ -127,7 +127,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.3.tar.gz -C /data
+tar xzf CananaFileManager-1.0.4.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -144,7 +144,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.3
+python3 tools/make-local-package.py 1.0.4
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -152,10 +152,10 @@ python3 tools/make-local-package.py 1.0.3
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.3
+python3 tools/make-store-package.py 1.0.4
 ```
 
-输出 `dist/CananaFileManager-1.0.3-aarch64.zip`：服务器 + `library.py` + `store.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.4-aarch64.zip`：服务器 + `library.py` + `store.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -166,7 +166,7 @@ python3 tools/make-store-package.py 1.0.3
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.3`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.4`
 
 ## 安全
 
@@ -213,6 +213,8 @@ docs/screenshots/           中文界面截图
 ```
 
 ## 更新记录
+
+- **1.0.4**（CFM 纯中文独立版）— 商店任务新增「✕ 取消下载」按钮：安装包下载中（含刷新商店目录时的「✕ 取消刷新」）可在任务弹窗右下角随时取消，立即结束 curl / 商店管理器进程组并清理 `.part` 与临时下载目录，已安装应用和卡上文件不受影响；下载完成进入安装 / 写入菜单阶段后按钮隐藏、接口拒绝取消，避免装到一半。同时修复商店管理器自己下载时进度监视线程 `_PkgWatcher` 属性名冲突导致任务出错的问题。
 
 - **1.0.3**（CFM 纯中文独立版）— 修复开启防休眠后合盖仍断连：新增主机端防休眠模块 `awake.py`，开启防休眠时把本应用的 `game.pid` 暂存并把 `/run/banana/transfer.pid` 指向运行中的服务进程，bananad 不再在合盖时休眠 / 暂停服务；关闭防休眠、到期或退出时自动还原；网页防休眠同时通知服务端保活（`/api/awake`，10 分钟无操作 / 传输自动关），`https://` 下仍叠加浏览器 Wake Lock，掌机 Y 键与网页开关共用同一套保护。
 
