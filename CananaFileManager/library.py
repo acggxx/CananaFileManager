@@ -16,6 +16,7 @@ import html
 import json
 import os
 import re
+import urllib.parse
 
 # ---------- 平台表（与 core/platforms.py 一致；dict 顺序即扩展名兜底优先级） ----------
 BANANA_SYSTEMS = {
@@ -322,7 +323,8 @@ def render_library(root_key, lang="zh", roots=None):
               .replace("@@ROOTKEY@@", json.dumps(root_key))
               .replace("@@PLATFORMS@@", plat_json)
               .replace("@@ROOTLINKS@@", root_links)
-              .replace("@@BACKHREF@@", "/?root=" + html.escape(root_key)))
+              .replace("@@BACKHREF@@", "/?root=" + html.escape(root_key))
+              .replace("@@STOREHREF@@", "/store?root=" + urllib.parse.quote(root_key)))
     return out
 
 
@@ -499,6 +501,7 @@ html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
 <h1>🍌 [[brand]]</h1>
 <a class="root" href="@@BACKHREF@@">[[back]]</a>
 <span class="libtag">[[libtag]]</span>
+<a class="root" href="@@STOREHREF@@" title="商店管理">🛒 商店管理</a>
 <span class="sp"></span>
 <button id="th" class="wk" onclick="themeToggle()">🌙</button>
 </header>

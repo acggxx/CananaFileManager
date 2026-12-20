@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文分支 1.0.0）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.1）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -8,7 +8,7 @@ data/cert，本机有 openssl 时也可现生成）；浏览器提示证书不�
 
 功能：目录浏览 / 下载 / 上传（多选）/ 删除 / 重命名 / 新建文件夹；两个根
 （卡1 /data、卡2 /run/sd2 插着才显示）；排序、多选后一次打包下载 / 复制 / 移动 / 删除；
-游戏管理（22 平台 ROM 识别与封面匹配）。
+游戏管理（22 平台 ROM 识别与封面匹配）、商店管理（在线安装 / 更新 / 卸载 BananaLinux 商店应用）。
 """
 import os
 import sys
@@ -37,6 +37,11 @@ try:                      # 游戏库（原型）：独立模块；文件缺失�
     import library as _libpage
 except Exception:         # pragma: no cover
     _libpage = None
+
+try:                      # 商店管理：独立模块；文件缺失时不影响文件管理
+    import store as _storepage
+except Exception:         # pragma: no cover
+    _storepage = None
 
 
 # ---------- 配置 ----------
@@ -1946,7 +1951,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
  html.dark #selbar.on{background:#141a21;border-top-color:#28313c;box-shadow:0 -4px 16px #0006}
 }
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><a class="root active" href="@@HOMEHREF@@" title="文件管理">📁 文件管理</a><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><a class="root active" href="@@HOMEHREF@@" title="文件管理">📁 文件管理</a><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><button id="wk" class="wk"
  onclick="awakeToggle()" title="不让这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
@@ -3252,9 +3257,9 @@ document.addEventListener('click',function(e){
  if(!(UPLOADING||Q.some(function(t){return t.state!=='done'})))return;
  let a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;
  let h=a.getAttribute('href')||'';
- if(h.indexOf('/library')!==0)return;
+ if(h.indexOf('/library')!==0&&h.indexOf('/store')!==0)return;
  e.preventDefault();
- if(!window.confirm('正在上传文件，切到「游戏管理」会中断当前传输。\\n确定中断传输并离开吗？'))return;
+ if(!window.confirm('正在上传文件，切到「游戏管理 / 商店管理」会中断当前传输。\\n确定中断传输并离开吗？'))return;
  doCancelAll(a.href);
 });
 window.addEventListener('beforeunload',function(ev){
@@ -4044,6 +4049,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@LANGSW@@", lang_sw)
                .replace("@@HOMEHREF@@", "/?root=%s&p=" % urllib.parse.quote(root_key))
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
+               .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
                .replace("@@BKBTNS@@", bk_btns)
                .replace("@@ROOTJS@@", json.dumps(root_key))
                .replace("@@PATHJS@@", json.dumps(rel))
@@ -4051,7 +4057,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.0"
+    server_version = "CananaFileManager/1.0.1"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4498,6 +4504,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         q = self._begin()
         root_key = (q.get("root") or ["card1"])[0]
         rel = (q.get("p") or [""])[0]
+
+        # ---------- 商店管理：页面 + 接口（包装 BananaOS 的 rocknixds-store） ----------
+        if u.path in ("/store", "/store/"):
+            if _storepage is None:
+                return self.send_error(404, "store module missing")
+            try:
+                body = _storepage.render_store(root_key, ROOTS).encode("utf-8")
+            except Exception as e:
+                return self.send_error(500, "store render failed: %s" % e)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if u.path.startswith("/api/store/"):
+            if _storepage is None:
+                return self._json({"ok": False, "error": "store module missing"}, 404)
+            res = _storepage.api(u.path, q)
+            if res is None:
+                return self._json({"ok": False, "error": "unknown store api"}, 404)
+            code, ctype, body = res
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            if ctype.startswith("image/"):
+                self.send_header("Cache-Control", "private, max-age=3600")
+            else:
+                self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         # ---------- 游戏库（ROM 库助手，原型）：页面 + 掌机现状只读扫描 ----------
         if u.path in ("/library", "/library/"):
@@ -4984,7 +5023,7 @@ def make_certificate():
         base = [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                 "-days", "3650", "-subj", "/CN=CananaFileManager",
                 "-keyout", KEY, "-out", CERT]
-        # -addext 是 openssl 1.1.1 才有的：证书里写上掌机当前的地址，浏览器就只
+        # -addext 是 openssl 1.0.1 才有的：证书里写上掌机当前的地址，浏览器就只
         # 需要跳过自签名的告警
         r = subprocess.run(base + ["-addext", "subjectAltName=" + san],
                            capture_output=True, text=True)

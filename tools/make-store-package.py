@@ -27,6 +27,7 @@ PKG = "CananaFileManager"
 FILES = [
     ("CananaFileManager/CananaFileManager.py", PKG + "/CananaFileManager.py", 0o644),
     ("CananaFileManager/library.py", PKG + "/library.py", 0o644),
+    ("CananaFileManager/store.py", PKG + "/store.py", 0o644),
     ("CananaFileManager/menu.py", PKG + "/menu.py", 0o644),
     ("CananaFileManager/start.sh", PKG + "/start.sh", 0o755),
     ("CananaFileManager/stop.sh", PKG + "/stop.sh", 0o755),
