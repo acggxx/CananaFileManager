@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.5**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.6**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -20,6 +20,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **双存储卡**：卡1 `/data`、卡2 `/run/sd2`（插卡才显示），顶层随意切换并保留当前目录
 - **文件管理**：浏览 / 下载 / 多选上传 / 上传文件夹 / 拖拽上传 / 新建 / 重命名 / 删除 / 递归搜索 / 排序 / 多选批量（ZIP、复制、移动、删除）/ 整目录流式 ZIP64 下载 / 机内复制移动粘贴
 - **游戏管理**：22 平台 ROM 识别与封面刮削、本地 ROM 对比与「掌机已有 ROM」两种模式、多文件夹选择、子文件夹勾选弹窗、拖入多文件夹、手动封面、列表 / 封面墙、封面大小切换
+- **主题管理**：在线主题来自 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>），下载 ZIP 到本应用 `data/theme` 主题库（可导入本地 ZIP / 删除），「应用主题」按网站安装说明解压到掌机 `banana/themes/` 覆盖并写入主题设置，「恢复默认」撤回本页应用过的主题与文件
 - **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
@@ -127,7 +128,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.5.tar.gz -C /data
+tar xzf CananaFileManager-1.0.6.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -144,7 +145,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.5
+python3 tools/make-local-package.py 1.0.6
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -152,10 +153,10 @@ python3 tools/make-local-package.py 1.0.5
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.5
+python3 tools/make-store-package.py 1.0.6
 ```
 
-输出 `dist/CananaFileManager-1.0.5-aarch64.zip`：服务器 + `library.py` + `store.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.6-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标，并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -166,7 +167,7 @@ python3 tools/make-store-package.py 1.0.5
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.5`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.6`
 
 ## 安全
 
@@ -213,6 +214,8 @@ docs/screenshots/           中文界面截图
 ```
 
 ## 更新记录
+
+- **1.0.6**（CFM 纯中文独立版）— 新增「🎨 主题管理」：在线读取 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）的 `index.json`，按配色 / 布局分类、可搜索，显示预览图、作者、版本与大小；一键下载主题 ZIP 到本应用 `data/theme` 主题库（没有会自动新建，校验大小与 sha256，镜像 / 直连自动回退）；支持「📥 导入本地主题」把本地 ZIP 上传到主题库、删除主题包；「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 `banana/themes/`（`/data/banana/themes/`）覆盖同名文件，并把 `/data/banana/settings.conf` 的 `theme` 写成 `user:<入口名>`；「♻ 恢复默认」删除本页解压过的文件并把主题设置还原为默认（dark）。同时修复防休眠按钮只在文件管理页显示：游戏管理、商店管理、主题管理页头也加上「☕ 防休眠」按钮，与文件管理页共享开关状态与 10 分钟无操作自动关。
 
 - **1.0.5**（CFM 纯中文独立版）— 商店目录来源改为 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）：网页商店、图标与截图（按目录里的相对路径从该分支 raw 地址读取）、以及「刷新商店目录」交给商店管理器拉取目录时（`RNDS_STORE_CATALOG`）都指向该分支，不再读取上游 `Bananalinux/BananaLinux` 的 `main`；商店管理页说明里的仓库名也改为指向该分支的链接。
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.5）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.6）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -42,6 +42,11 @@ try:                      # 商店管理：独立模块；文件缺失时不影�
     import store as _storepage
 except Exception:         # pragma: no cover
     _storepage = None
+
+try:                      # 主题管理（BananaThemes 主题库）：独立模块；文件缺失时不影响其他页面
+    import themes as _themepage
+except Exception:         # pragma: no cover
+    _themepage = None
 
 try:                      # 主机端防休眠（合盖不断连）：独立模块；缺失时退化为仅网页 Wake Lock
     import awake as _awake
@@ -1956,7 +1961,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
  html.dark #selbar.on{background:#141a21;border-top-color:#28313c;box-shadow:0 -4px 16px #0006}
 }
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><a class="root active" href="@@HOMEHREF@@" title="文件管理">📁 文件管理</a><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><a class="root active" href="@@HOMEHREF@@" title="文件管理">📁 文件管理</a><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
@@ -3275,7 +3280,7 @@ document.addEventListener('click',function(e){
  if(!(UPLOADING||Q.some(function(t){return t.state!=='done'})))return;
  let a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;
  let h=a.getAttribute('href')||'';
- if(h.indexOf('/library')!==0&&h.indexOf('/store')!==0)return;
+ if(h.indexOf('/library')!==0&&h.indexOf('/store')!==0&&h.indexOf('/themes')!==0)return;
  e.preventDefault();
  if(!window.confirm('正在上传文件，切到「游戏管理 / 商店管理」会中断当前传输。\\n确定中断传输并离开吗？'))return;
  doCancelAll(a.href);
@@ -4068,6 +4073,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@HOMEHREF@@", "/?root=%s&p=" % urllib.parse.quote(root_key))
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
                .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
+               .replace("@@THEMELINK@@", "/themes?root=%s" % urllib.parse.quote(root_key))
                .replace("@@BKBTNS@@", bk_btns)
                .replace("@@ROOTJS@@", json.dumps(root_key))
                .replace("@@PATHJS@@", json.dumps(rel))
@@ -4140,7 +4146,7 @@ def _awake_web_set(on):
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.5"
+    server_version = "CananaFileManager/1.0.6"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4366,6 +4372,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         q = self._begin()
         root_key = (q.get("root") or ["card1"])[0]
         rel = (q.get("p") or [""])[0]
+
+        # ---------- 主题管理：导入本地主题 ZIP（请求体为 ZIP 字节，?name=文件名） ----------
+        if u.path == "/api/themes/import":
+            if _themepage is None:
+                return self._json({"ok": False, "error": "themes module missing"}, 404)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0:
+                return self._json({"ok": False, "error": "上传内容为空"}, 400)
+            if n > (64 << 20) + 1024:
+                self.close_connection = True
+                return self._json({"ok": False, "error": "主题包太大（上限 64 MB）"}, 413)
+            data = b""
+            while len(data) < n:
+                chunk = self.rfile.read(min(1 << 20, n - len(data)))
+                if not chunk:
+                    break
+                data += chunk
+            return self._json(_themepage.api(u.path, q, data))
 
         if u.path == "/api/hud/cmd":
             # 掌机下屏 HUD 的触摸操作：{"act":"pause|resume|cancel"}
@@ -4595,6 +4622,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             on = want not in ("0", "false", "off", "no", "")
             host = _awake_web_set(on)
             return self._json({"ok": True, "on": bool(on), "host": bool(host)})
+
+        # ---------- 主题管理：页面 + 接口（BananaThemes 主题库） ----------
+        if u.path in ("/themes", "/themes/"):
+            if _themepage is None:
+                return self.send_error(404, "themes module missing")
+            try:
+                body = _themepage.render_themes(root_key, ROOTS).encode("utf-8")
+            except Exception as e:
+                return self.send_error(500, "themes render failed: %s" % e)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if u.path.startswith("/api/themes/"):
+            if _themepage is None:
+                return self._json({"ok": False, "error": "themes module missing"}, 404)
+            return self._json(_themepage.api(u.path, q))
 
         # ---------- 商店管理：页面 + 接口（包装 BananaOS 的 rocknixds-store） ----------
         if u.path in ("/store", "/store/"):
