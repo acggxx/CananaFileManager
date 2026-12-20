@@ -31,6 +31,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -46,12 +47,20 @@ SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 THEME_DEST = os.environ.get("CFM_THEME_DEST") or "/data/banana/themes"
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.7"
+UA = "CananaFileManager/1.0.8"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
 MIRRORS = [u.strip() for u in (os.environ.get("CFM_THEME_MIRRORS") if os.environ.get("CFM_THEME_MIRRORS") is not None else "https://gh-proxy.com/,https://ghfast.top/").split(",") if u.strip()]
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+# 在线索引缓存有效期（秒）：有效期内直接用缓存，不重复联网；点「刷新在线列表」仍强制联网
+try:
+    INDEX_TTL = int(os.environ.get("CFM_THEME_INDEX_TTL") or 180)
+except ValueError:
+    INDEX_TTL = 180
+# 主题包下载 / 索引联网都串行化：多标签页或连续点击时排队执行，不会并发抢带宽、抢同一个临时文件
+_DL_LOCK = threading.Lock()
+_INDEX_LOCK = threading.Lock()
 # 默认主题：随应用打包的 Banana Dusk（default-theme/），自动预置进 data/theme 主题库，不可删除
 DEFAULT_THEME_ID = "banana-dusk"
 DEFAULT_THEME_ENTRY = "banana-dusk.json"
@@ -197,12 +206,13 @@ def _curl_bytes(url, timeout=20, limit=8 << 20):
         return None
 
 
-def _curl_file(url, dest, timeout=600):
-    """下载到 dest，先试 IPv4 再默认；成功返回 True。"""
+def _curl_file(url, dest, timeout=180):
+    """下载到 dest，先试 IPv4 再默认；成功返回 True。连不上 15 秒放弃，卡住没速度 30 秒放弃。"""
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", UA, "-o", dest] + extra + [url],
+                ["curl", "-fsSL", "--connect-timeout", "15", "--speed-limit", "2048", "--speed-time", "30",
+                 "--max-time", str(timeout), "-A", UA, "-o", dest] + extra + [url],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout + 10,
             )
             if r.returncode == 0 and os.path.isfile(dest) and os.path.getsize(dest) > 0:
@@ -263,6 +273,123 @@ def _json_relaxed(txt):
         return None
 
 
+_PREVIEW_EXT = (".png", ".jpg", ".jpeg", ".webp", ".gif")
+_PREVIEW_CT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif"}
+
+
+def _pick_zip_preview(path):
+    """在主题 ZIP 里挑一张最适合当预览图的图片，没有返回空字符串。
+    优先级：主题 JSON 写的 preview / 截图字段 → 文件名像 preview / 截图（*home-top* 等）→
+    主题背景图 background.top / bottom → logo → 包内最大的一张普通图（跳过 icons/ ui/ 图标目录）。"""
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = [zi for zi in z.infolist()
+                     if not zi.is_dir() and zi.filename.lower().endswith(_PREVIEW_EXT) and not zi.filename.startswith("__MACOSX/")]
+            if not infos:
+                return ""
+            by_name = {zi.filename: zi for zi in infos}
+
+            def resolve(ref):
+                ref = str(ref or "").replace("\\", "/").strip().lstrip("./").lstrip("/")
+                if not ref or ".." in ref.split("/"):
+                    return ""
+                if ref in by_name:
+                    return ref
+                cands = [n for n in by_name if n.endswith("/" + ref)]
+                return sorted(cands, key=len)[0] if cands else ""
+
+            d = None
+            for n in z.namelist():
+                if "/" in n or not n.lower().endswith(".json"):
+                    continue
+                try:
+                    zi = z.getinfo(n)
+                    if zi.file_size > (1 << 20):
+                        continue
+                    cand = _json_relaxed(z.read(n).decode("utf-8", "replace"))
+                except Exception:
+                    continue
+                if isinstance(cand, dict) and ("screens" in cand or "colors" in cand or "base" in cand or "name" in cand):
+                    d = cand
+                    if "screens" in cand or "colors" in cand:
+                        break
+            # 1) 主题 JSON 明确写的预览 / 截图
+            if isinstance(d, dict):
+                for key in ("preview", "preview_top", "previewTop", "preview_image", "thumbnail", "thumb", "cover"):
+                    v = d.get(key)
+                    if isinstance(v, dict):
+                        v = v.get("top") or v.get("home") or v.get("bottom") or ""
+                    hit = resolve(v) if isinstance(v, str) else ""
+                    if hit:
+                        return hit
+                for key in ("screenshots", "shots"):
+                    vs = d.get(key)
+                    if isinstance(vs, str):
+                        vs = [vs]
+                    if isinstance(vs, dict):
+                        vs = list(vs.values())
+                    if isinstance(vs, list):
+                        for v in vs:
+                            if isinstance(v, dict):
+                                v = v.get("top") or v.get("src") or v.get("path") or ""
+                            hit = resolve(v) if isinstance(v, str) else ""
+                            if hit:
+                                return hit
+
+            def bname(zi):
+                return zi.filename.rsplit("/", 1)[-1].lower()
+
+            def fsize(zi):
+                return zi.file_size or 0
+
+            base_hint = str(d.get("base") or "").lower() if isinstance(d, dict) else ""
+
+            def named(pred):
+                hits = [zi for zi in infos if pred(bname(zi))]
+                if not hits:
+                    return ""
+                # 先挑和主题 base（dark / light）一致的文件名（如 Glass dark 选 dark-home-top），再挑上屏 / 主界面，最后大的优先
+                hits.sort(key=lambda zi: (0 if (not base_hint or base_hint in bname(zi)) else 1,
+                                          0 if ("top" in bname(zi) or "home" in bname(zi)) else 1,
+                                          -fsize(zi)))
+                return hits[0].filename
+
+            # 2) 文件名像预览 / 截图 / 主界面的图
+            hit = named(lambda b: ("preview" in b or "thumb" in b or "screenshot" in b or b.startswith("shot")))
+            if hit:
+                return hit
+            hit = named(lambda b: "home-top" in b or "home_top" in b or ("home" in b and ("top" in b or "screen" in b)))
+            if hit:
+                return hit
+
+            # 3) 主题 JSON 的背景图（上屏优先）、logo
+            if isinstance(d, dict):
+                bg = d.get("background")
+                if isinstance(bg, dict):
+                    for k in ("top", "bottom"):
+                        hit = resolve(bg.get(k))
+                        if hit:
+                            return hit
+                hit = resolve(d.get("logo"))
+                if hit:
+                    return hit
+
+            # 4) 兜底：包内最大的一张普通图（跳过 icons/ ui/ 之类的小图标目录）
+            def plain(zi):
+                low = "/" + zi.filename.lower()
+                if any(seg in low for seg in ("/icons/", "/ui/", "/icon/", "/__macosx/")):
+                    return False
+                return fsize(zi) >= 4096
+
+            rest = [zi for zi in infos if plain(zi)]
+            if rest:
+                rest.sort(key=lambda zi: -fsize(zi))
+                return rest[0].filename
+    except Exception:
+        pass
+    return ""
+
+
 def _theme_meta_from_zip(path):
     """读取主题 ZIP 根目录的入口 JSON：返回 {ok, entry, id, name, type, base, version, size, error}"""
     info = {"ok": False, "entry": "", "id": "", "name": "", "type": "", "base": "", "version": "", "size": os.path.getsize(path), "error": ""}
@@ -302,6 +429,8 @@ def _theme_meta_from_zip(path):
             info["type"] = "layout" if "screens" in d else "color"
             # 资源清单：根目录的文件夹与文件
             info["has_folder"] = any("/" in x for x in names)
+            # 包内适合当预览图的图片（首页截图 / 背景图等），没有为空
+            info["preview_entry"] = _pick_zip_preview(path)
             return info
     except zipfile.BadZipFile:
         info["error"] = "不是有效的 ZIP 文件"
@@ -311,38 +440,54 @@ def _theme_meta_from_zip(path):
 
 
 def _load_index(force=False):
-    """读网站在线索引：成功写缓存；失败用缓存。返回 (data, from_cache, error)"""
+    """读网站在线索引：成功写缓存；失败用缓存。返回 (data, from_cache, error)。
+    非强制时，缓存不超过 INDEX_TTL 秒就直接用，不联网。"""
     _ensure_dirs()
-    err = ""
-    data = None
-    url = INDEX_URL
-    if force:
-        url = INDEX_URL + ("&" if "?" in INDEX_URL else "?") + "_=%d" % int(time.time())
-    raw = _curl_bytes(url, timeout=20, limit=4 << 20)
-    if raw:
-        try:
-            d = json.loads(raw.decode("utf-8", "replace"))
-            if isinstance(d, dict) and isinstance(d.get("themes"), list):
-                data = d
-                _cache_write(INDEX_CACHE, raw)
-        except Exception as e:
-            err = "在线索引解析失败：%s" % e
-    else:
-        err = "无法连接主题网站（zjz1012.github.io）"
-    from_cache = False
-    if data is None:
-        raw = _cache_read(INDEX_CACHE)
+    with _INDEX_LOCK:
+        if not force:
+            raw = _cache_read(INDEX_CACHE)
+            if raw:
+                try:
+                    age = time.time() - os.path.getmtime(INDEX_CACHE)
+                except OSError:
+                    age = 1e12
+                if age <= INDEX_TTL:
+                    try:
+                        d = json.loads(raw.decode("utf-8", "replace"))
+                        if isinstance(d, dict) and isinstance(d.get("themes"), list):
+                            return d, True, ""
+                    except Exception:
+                        pass
+        err = ""
+        data = None
+        url = INDEX_URL
+        if force:
+            url = INDEX_URL + ("&" if "?" in INDEX_URL else "?") + "_=%d" % int(time.time())
+        raw = _curl_bytes(url, timeout=20, limit=4 << 20)
         if raw:
             try:
                 d = json.loads(raw.decode("utf-8", "replace"))
                 if isinstance(d, dict) and isinstance(d.get("themes"), list):
                     data = d
-                    from_cache = True
-            except Exception:
-                pass
-    if data is None:
-        return {"schema_version": 1, "themes": []}, False, err
-    return data, from_cache, err
+                    _cache_write(INDEX_CACHE, raw)
+            except Exception as e:
+                err = "在线索引解析失败：%s" % e
+        else:
+            err = "无法连接主题网站（zjz1012.github.io）"
+        from_cache = False
+        if data is None:
+            raw = _cache_read(INDEX_CACHE)
+            if raw:
+                try:
+                    d = json.loads(raw.decode("utf-8", "replace"))
+                    if isinstance(d, dict) and isinstance(d.get("themes"), list):
+                        data = d
+                        from_cache = True
+                except Exception:
+                    pass
+        if data is None:
+            return {"schema_version": 1, "themes": []}, False, err
+        return data, from_cache, err
 
 
 def _index_themes(force=False):
@@ -401,6 +546,7 @@ def _save_manifest(m):
 
 def _local_list():
     _ensure_dirs()
+    _cleanup_stale_parts()
     m = _load_manifest()
     active = m.get("active") or {}
     index_by_entry = {}
@@ -416,9 +562,12 @@ def _local_list():
                 ent = str(t.get("entry") or (str(t["id"]) + ".json"))
                 dl = str(t.get("download") or "")
                 z = os.path.basename(urllib.parse.urlparse(urllib.parse.urljoin(base, dl)).path) if dl else ""
+                prev = str(t.get("preview") or "")
                 ix = {"id": str(t.get("id")), "entry": ent, "version": str(t.get("version") or ""),
                       "author": str(t.get("author") or ""), "description": str(t.get("description") or ""),
-                      "type": str(t.get("type") or "color")}
+                      "type": str(t.get("type") or "color"),
+                      "ptop": urllib.parse.urljoin(base, prev + "home-top.png") if prev else "",
+                      "pbot": urllib.parse.urljoin(base, prev + "home-bot.png") if prev else ""}
                 index_by_entry[ent] = ix
                 if z:
                     index_by_zip[z] = ix
@@ -447,12 +596,34 @@ def _local_list():
         it["applied"] = bool(active and active.get("zip") == n)
         it["default"] = bool(_is_default_meta(meta)) or n == DEFAULT_THEME_FILE
         it["removable"] = not it["default"]
+        # 预览图：先按在线索引（BananaThemes 网站截图）匹配；没有在线预览再看 ZIP 包里有没有合适的图
+        it["preview_online"] = ix["ptop"] if ix else ""
+        pe = it.pop("preview_entry", "") or ""
+        it["preview_local"] = ("/api/themes/preview?file=%s&v=%d" % (urllib.parse.quote(n), it["mtime"])) if pe else ""
         out.append(it)
     out.sort(key=lambda x: (0 if x.get("default") else 1, x["file"].lower()))
     return out, m
 
 
 # ---------- 下载 / 导入 / 删除 ----------
+def _cleanup_stale_parts(max_age=900):
+    """清掉主题库里遗留的下载临时片（*.part-*，超过 max_age 秒没再写入的才删，不碰正在下的）。"""
+    now = time.time()
+    try:
+        names = os.listdir(LIB_DIR)
+    except OSError:
+        return
+    for n in names:
+        if ".part-" not in n:
+            continue
+        p = os.path.join(LIB_DIR, n)
+        try:
+            if os.path.isfile(p) and now - os.path.getmtime(p) > max_age:
+                os.remove(p)
+        except OSError:
+            pass
+
+
 def _sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -466,6 +637,12 @@ def download_theme(theme_id):
     theme_id = (theme_id or "").strip()
     if not _ID_RE.match(theme_id):
         return {"ok": False, "error": "主题 ID 无效"}
+    # 逐个个下载：别的请求正在下时在这里排队等待，不并发抢带宽 / 临时文件
+    with _DL_LOCK:
+        return _download_theme_locked(theme_id)
+
+
+def _download_theme_locked(theme_id):
     themes, _cached, err = _index_themes(False)
     if not themes and err:
         return {"ok": False, "error": err}
@@ -482,17 +659,23 @@ def download_theme(theme_id):
     sha = (t.get("sha256") or "").lower()
     if os.path.isfile(final) and (not size or os.path.getsize(final) == size) and (not sha or _sha256_file(final) == sha):
         return {"ok": True, "already": True, "file": os.path.basename(final), "theme": t}
-    tmp = final + ".part-%d" % os.getpid()
+    # 已持有下载锁：同名主题残留的临时片一定是上次中断留下的，先清掉
+    prefix = os.path.basename(final) + ".part-"
     try:
-        if os.path.exists(tmp):
-            os.remove(tmp)
+        for f in os.listdir(LIB_DIR):
+            if f.startswith(prefix):
+                try:
+                    os.remove(os.path.join(LIB_DIR, f))
+                except OSError:
+                    pass
     except OSError:
         pass
+    tmp = final + ".part-%d-%d" % (os.getpid(), threading.get_ident())
     urls = [t["url"]] + [m.rstrip("/") + "/" + t["url"] for m in MIRRORS]
     tried = []
     ok = False
     for u in urls:
-        if _curl_file(u, tmp, timeout=600):
+        if _curl_file(u, tmp, timeout=180):
             if os.path.isfile(tmp):
                 got = os.path.getsize(tmp)
                 if size and got != size:
@@ -727,6 +910,27 @@ def restore_default():
     return {"ok": True, "removed": removed, "theme": orig or "dark", "setting_ok": ok_set, "setting_error": serr}
 
 
+def preview_api(file):
+    """本地主题包里的预览图字节：返回 (http_code, content_type, bytes)。"""
+    _ensure_dirs()
+    p = _lib_path(file)
+    if not p:
+        return 404, "text/plain; charset=utf-8", b"theme not found"
+    entry = _pick_zip_preview(p)
+    if not entry:
+        return 404, "text/plain; charset=utf-8", b"no preview image"
+    try:
+        with zipfile.ZipFile(p) as z:
+            zi = z.getinfo(entry)
+            if zi.file_size > (48 << 20):
+                return 413, "text/plain; charset=utf-8", b"preview too large"
+            data = z.read(entry)
+    except Exception:
+        return 404, "text/plain; charset=utf-8", b"preview unreadable"
+    ext = "." + entry.rsplit(".", 1)[-1].lower()
+    return 200, _PREVIEW_CT.get(ext, "application/octet-stream"), data
+
+
 # ---------- 接口 ----------
 def api(path, q, body=None):
     sub = path[len("/api/themes/"):] if path.startswith("/api/themes/") else path
@@ -836,6 +1040,15 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 .tacts .btn{padding:5px 8px;font-size:12px}
 .sub{font-size:11.5px;color:var(--muted)}
 .lrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-radius:10px;padding:9px 11px;margin:7px 0;background:var(--card)}
+.lthumb{width:104px;height:72px;flex:0 0 104px;background:#101820;border-radius:7px;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#6b7a8c;font-size:11px}
+.lthumb img{width:100%;height:100%;object-fit:cover;display:block}
+.tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tab{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted);font-size:13.5px;font-weight:600;cursor:pointer;font-family:inherit}
+.tab:hover{border-color:var(--accent);color:var(--text)}
+.tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.tabn{font-size:11px;font-weight:500;background:var(--chip);color:var(--text);border-radius:999px;padding:1px 7px;min-width:20px;text-align:center}
+.tab.on .tabn{background:#ffffff2e;color:#fff}
+.tabs .sp{flex:1}
 .lrow .lname{font-weight:600}
 .lrow .lmeta{font-size:12px;color:var(--muted)}
 .lrow .grow{flex:1;min-width:150px}
@@ -849,6 +1062,8 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
  main{padding:0 10px 36px}
  .wall{grid-template-columns:1fr}
  .thumb{width:92px;height:69px;flex-basis:92px}
+ .lthumb{width:84px;height:58px;flex-basis:84px}
+ .tab{padding:7px 10px;font-size:13px}
 }
 </style></head><body>
 <header>
@@ -865,7 +1080,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <div class="card hero">
  <div>
   <h2>🎨 主题管理</h2>
-  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
+  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。本地主题库每行带预览图：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div class="row">
@@ -877,27 +1092,29 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 </div>
 
 <div class="card">
- <div class="row" style="justify-content:space-between">
-  <h3 style="margin:0">📦 本地主题库（data/theme）</h3>
+ <div class="tabs">
+  <button class="tab on" id="tabLocal" onclick="setLibTab('local')">📦 本地主题库 <span class="tabn" id="tabLocalN">0</span></button>
+  <button class="tab" id="tabOnline" onclick="setLibTab('online')">🌐 在线主题 <span class="tabn" id="tabOnlineN"></span></button>
+  <span class="sp"></span>
   <span class="sub" id="libPath"></span>
  </div>
- <div id="localList"><div class="empty">正在读取主题库…</div></div>
-</div>
-
-<div class="card">
- <div class="row" style="justify-content:space-between">
-  <h3 style="margin:0">🌐 在线主题（BananaThemes）</h3>
-  <div class="row">
-   <input id="q" type="search" placeholder="搜索主题名 / 作者 / 说明" oninput="renderOnline()">
-   <select id="ftype" onchange="renderOnline()">
-    <option value="">全部类型</option>
-    <option value="layout">布局主题</option>
-    <option value="color">配色主题</option>
-   </select>
-  </div>
+ <div id="paneLocal">
+  <div id="localList"><div class="empty">正在读取主题库…</div></div>
  </div>
- <div id="onlineInfo" class="sub" style="margin-top:6px"></div>
- <div id="onlineWall" class="wall"><div class="empty">正在从主题网站读取在线列表…</div></div>
+ <div id="paneOnline" style="display:none">
+  <div class="row" style="justify-content:space-between">
+   <div id="onlineInfo" class="sub"></div>
+   <div class="row">
+    <input id="q" type="search" placeholder="搜索主题名 / 作者 / 说明" oninput="renderOnline()">
+    <select id="ftype" onchange="renderOnline()">
+     <option value="">全部类型</option>
+     <option value="layout">布局主题</option>
+     <option value="color">配色主题</option>
+    </select>
+   </div>
+  </div>
+  <div id="onlineWall" class="wall"><div class="empty">正在从主题网站读取在线列表…</div></div>
+ </div>
 </div>
 </main>
 <div id="tst" class="toast"></div>
@@ -905,6 +1122,17 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 const ROOT=@@ROOT@@;
 const TKEY='cfm_theme_idx';
 let IDX=null,LOCAL=[],APPLIED=null,DEST='',LIB='',SETTINGS='',BUSY={};
+let DLQ=[],DLRUN=false,DLSTAT={done:0,fail:0,total:0};
+let LIBTAB='local';
+function setLibTab(t,save){
+ LIBTAB=t==='online'?'online':'local';
+ var l=LIBTAB==='local';
+ document.getElementById('paneLocal').style.display=l?'':'none';
+ document.getElementById('paneOnline').style.display=l?'none':'';
+ document.getElementById('tabLocal').className='tab'+(l?' on':'');
+ document.getElementById('tabOnline').className='tab'+(l?'':' on');
+ if(!save){try{localStorage.setItem('cfm_theme_tab',LIBTAB)}catch(e){}}
+}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function fmtSize(n){n=Number(n||0);if(!n)return '0 B';var u=['B','KB','MB','GB'],i=0;while(n>=1024&&i<3){n/=1024;i++}return (i?n.toFixed(1):n)+' '+u[i]}
 let _tt=null;
@@ -921,6 +1149,7 @@ function renderStats(){
  h+='<span class="chip">解压目标：'+esc(DEST||'/data/banana/themes')+'</span>';
  el.innerHTML=h;
  document.getElementById('libPath').textContent=LIB||'';
+ var tn=document.getElementById('tabLocalN');if(tn)tn.textContent=LOCAL.length;
 }
 function renderLocal(){
  var el=document.getElementById('localList');var arr=LOCAL||[];
@@ -928,7 +1157,11 @@ function renderLocal(){
  var h='';
  arr.forEach(function(t){
   var badge=t.type?'<span class="tbadge '+esc(t.type)+'">'+typeText(t.type)+'</span>':'';
+  var po=t.preview_online||'',pl=t.preview_local||'',th='';
+  if(po||pl)th='<img loading="lazy" alt="" src="'+esc(po||pl)+'"'+(po&&pl?' data-fb="'+esc(pl)+'"':'')+' onerror="previewFail(this)">';
+  else th='<span>无预览</span>';
   h+='<div class="lrow">';
+  h+='<div class="lthumb" title="'+(po||pl?'主题预览图':'这个主题包在线没有预览图，压缩包里也没有可用的图片')+'">'+th+'</div>';
   h+='<div class="grow"><div class="lname">'+esc(t.name||t.file)+' '+badge+(t.applied?' <span class="chip ok">已应用</span>':'')+(t.default?' <span class="chip def" title="随应用预置的默认主题，不能删除">🔒 默认主题</span>':'')+'</div>';
   h+='<div class="lmeta">'+esc(t.file)+' · '+(t.entry?'入口 '+esc(t.entry):'<span style="color:#c0392b">'+esc(t.error||'无法读取')+'</span>')+' · '+esc(t.size_text)+'</div></div>';
   h+='<div class="tacts">';
@@ -941,6 +1174,7 @@ function renderLocal(){
 }
 function renderOnline(){
  var el=document.getElementById('onlineWall');var arr=(IDX&&IDX.themes)||[];
+ var tn=document.getElementById('tabOnlineN');if(tn)tn.textContent=IDX?arr.length:'';
  var q=(document.getElementById('q').value||'').trim().toLowerCase();
  var ft=document.getElementById('ftype').value;
  var list=arr.filter(function(t){
@@ -949,8 +1183,9 @@ function renderOnline(){
   return (t.name+' '+t.author+' '+t.description+' '+t.id).toLowerCase().indexOf(q)>=0;
  });
  var info=document.getElementById('onlineInfo');
- if(IDX&&IDX.error)info.innerHTML='<span style="color:#c08a2a">'+esc(IDX.error)+'</span>'+(IDX.cached?'（显示上次缓存的列表）':'');
- else info.textContent=IDX?('共 '+arr.length+' 个主题，显示 '+list.length+' 个'+(IDX.cached?' · 来自缓存':'')):'';
+ var qi=dlQueueInfo();
+ if(IDX&&IDX.error)info.innerHTML='<span style="color:#c08a2a">'+esc(IDX.error)+'</span>'+(IDX.cached?'（显示上次缓存的列表）':'')+esc(qi);
+ else info.textContent=IDX?('共 '+arr.length+' 个主题，显示 '+list.length+' 个'+(IDX.cached?' · 来自缓存':'')+qi):'';
  if(!list.length){el.innerHTML='<div class="empty">'+(arr.length?'没有匹配的主题。':'暂无在线主题。')+'</div>';return}
  var h='';
  list.forEach(function(t){
@@ -962,11 +1197,16 @@ function renderOnline(){
   h+='<div class="tdesc">'+esc(t.description||'')+'</div>';
   h+='<div class="tacts">';
   if(has)h+='<button class="btn sm" disabled>✓ 已下载</button>';
-  else h+='<button class="btn pri sm" data-id="'+esc(t.id)+'" onclick="downloadTheme(this.getAttribute(\'data-id\'))" '+(busy?'disabled':'')+'>'+(busy?'下载中…':'⬇ 下载 ZIP')+'</button>';
+  else h+='<button class="btn pri sm" data-id="'+esc(t.id)+'" onclick="downloadTheme(this.getAttribute(\'data-id\'))" '+(busy?'disabled':'')+'>'+(busy==='run'?'⬇ 下载中…':(busy==='q'?'⏳ 排队中…':'⬇ 下载 ZIP'))+'</button>';
   if(has&&has.ok)h+='<button class="btn sm" data-f="'+esc(has.file)+'" onclick="applyTheme(this.getAttribute(\'data-f\'))" '+(BUSY[has.file]?'disabled':'')+'>'+(BUSY[has.file]==='apply'?'应用中…':'应用主题')+'</button>';
   h+='</div></div></div>';
  });
  el.innerHTML=h;
+}
+function previewFail(img){
+ var fb=img.getAttribute('data-fb');
+ if(fb){img.removeAttribute('data-fb');img.src=fb;return}
+ img.onerror=null;img.parentNode.innerHTML='<span>无预览</span>';
 }
 function applyResult(r){
  if(r.themes){LOCAL=r.themes} if('applied' in r){APPLIED=r.applied}
@@ -977,6 +1217,7 @@ function loadIndex(force){
  jget('/api/themes/index'+(force?'?force=1':'')).then(function(r){
   IDX=r;renderOnline();
   if(r.error&&!r.themes.length)toast(r.error);
+  else if(r.themes&&r.themes.length)loadLocal();
  }).catch(function(e){toast('读取在线主题失败：'+e)}).then(function(){document.getElementById('btnRefresh').disabled=false});
 }
 function loadLocal(){
@@ -987,16 +1228,47 @@ function loadLocal(){
  }).catch(function(e){toast('读取主题库失败：'+e)});
 }
 function loadAll(){loadLocal();loadIndex(false)}
+/* 下载队列：连续点多个「下载 ZIP」按点击顺序逐个下载，前一个结束（成功或失败）再下下一个；服务端也串行，不会并发抢带宽 / 临时文件 */
+function idxTheme(id){var arr=(IDX&&IDX.themes)||[];for(var i=0;i<arr.length;i++){if(arr[i].id===id)return arr[i]}return null}
+function themeName(id){var t=idxTheme(id);return (t&&t.name)||id}
+function dlQueueInfo(){var n=DLQ.length;if(!DLRUN&&!n)return '';return ' · 下载队列：'+(DLRUN?'下载中 1 个':'空闲')+(n?'，排队 '+n+' 个':'')}
 function downloadTheme(id){
  if(BUSY['dl:'+id])return;
- BUSY['dl:'+id]=true;renderOnline();
- toast('开始下载主题包…');
+ var t=idxTheme(id);
+ if(t&&localForIndex(t)){renderOnline();return}
+ BUSY['dl:'+id]='q';DLQ.push(id);DLSTAT.total++;
+ var ahead=(DLRUN?1:0)+DLQ.length-1;
+ renderOnline();
+ toast(ahead>0?('已加入下载队列：'+themeName(id)+'（前面还有 '+ahead+' 个）'):('开始下载：'+themeName(id)));
+ pumpDLQ();
+}
+function finishDLQ(){
+ if(DLSTAT.total<=1){DLSTAT={done:0,fail:0,total:0};return}
+ var ok=DLSTAT.done,f=DLSTAT.fail;DLSTAT={done:0,fail:0,total:0};
+ toast(f?('下载队列结束：成功 '+ok+' 个，失败 '+f+' 个（失败的可以再点一次重试）'):('下载队列完成：'+ok+' 个主题包已下载到主题库'));
+}
+function pumpDLQ(){
+ if(DLRUN)return;
+ var id=DLQ.shift();
+ if(!id){DLRUN=false;renderOnline();finishDLQ();return}
+ DLRUN=true;BUSY['dl:'+id]='run';renderOnline();
+ function next(){DLRUN=false;pumpDLQ()}
  jget('/api/themes/download?id='+encodeURIComponent(id)).then(function(r){
   delete BUSY['dl:'+id];
-  if(!r.ok){toast(r.error||'下载失败');renderOnline();return}
-  applyResult(r);
-  toast(r.already?'主题包已在主题库里':'已下载到 data/theme：'+r.file);
- }).catch(function(e){delete BUSY['dl:'+id];renderOnline();toast('下载失败：'+e)});
+  var rest=DLQ.length;
+  if(r&&r.ok){
+   DLSTAT.done++;applyResult(r);
+   toast((r.already?'主题包已在主题库：':'已下载到 data/theme：')+r.file+(rest?'（队列还剩 '+rest+' 个）':''));
+  }else{
+   DLSTAT.fail++;renderOnline();
+   toast('下载失败「'+themeName(id)+'」：'+((r&&r.error)||'未知错误')+(rest?'，继续下一个…':''));
+  }
+  next();
+ }).catch(function(e){
+  delete BUSY['dl:'+id];DLSTAT.fail++;renderOnline();
+  toast('下载失败「'+themeName(id)+'」：'+((e&&e.message)||e)+(DLQ.length?'，继续下一个…':''));
+  next();
+ });
 }
 function applyTheme(file){
  if(BUSY[file])return;
@@ -1045,6 +1317,8 @@ function themeToggle(){
 }
 @@AWJS@@
 document.getElementById('th').textContent=document.documentElement.classList.contains('dark')?'☀ 浅色':'🌙 深色';
+try{LIBTAB=localStorage.getItem('cfm_theme_tab')==='online'?'online':'local'}catch(e){}
+setLibTab(LIBTAB,true);
 loadAll();
 @@AWINIT@@
 </script>
