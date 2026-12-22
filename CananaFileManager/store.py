@@ -433,7 +433,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.15"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.16"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:

@@ -10,8 +10,8 @@ RG DS / RG DS Plus（双屏）：自动从 KMS 读面板分辨率（640×480 或
   下屏 = 触摸 HUD：空闲显示时钟，有传输时显示实时进度（文件名、百分比、速度、
          剩余时间），触摸「继续传输 / 取消传输」直接控制浏览器里的上传；暂停时
          可触摸「继续传输」从断点接着传。
-防休眠（主机端）：跟网页端共用开关状态并联动；开启时弹窗可选倒计时 10 / 20 / 30 分钟或 不限时，
-无操作或传输时续期、到点自动关闭（不限时需手动关闭）。
+防休眠（主机端）：跟网页端共用开关状态并联动；开启时在下屏弹窗选倒计时 10 / 20 / 30 分钟或 不限时
+（方向键选择、A 确定、B 取消、Y 关闭），下屏防休眠条可点击；无操作或传输时续期，到点自动关闭。
 CFM_SINGLE_SCREEN=1 可强制单屏，CFM_FORCE_DUAL=0 也可强制单屏（调试用）。
 
 纯中文分支：界面固定中文，文案统一走 T()。
@@ -26,6 +26,7 @@ import socket
 import ctypes
 import warnings
 import traceback
+import struct
 import subprocess
 import urllib.request
 
@@ -78,7 +79,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.15"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.0.16"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
@@ -512,6 +513,18 @@ BTN_B = 0
 BTN_Y = 3
 
 
+def _joy_evdev_path():
+    """找到 retrogame_joypad 对应的 /dev/input/eventX（用来读方向键，SDL 下方向键编号不稳定）。"""
+    for e in sorted(glob.glob("/sys/class/input/event*")):
+        try:
+            with open(os.path.join(e, "device", "name"), encoding="utf-8") as f:
+                if f.read().strip() == "retrogame_joypad":
+                    return "/dev/input/" + os.path.basename(e)
+        except OSError:
+            pass
+    return ""
+
+
 def main():
     import sdl2
     import sdl2.ext
@@ -626,6 +639,7 @@ def main():
         awake_limit = AW_DEFAULT
         awake_until = (time.time() + awake_limit) if awake_on else 0.0
     awake_touch_ts = 0.0
+    awake_sel = 0                # 弹窗里当前高亮的倒计时选项下标（方向键移动）
     modal = None                 # None | "awake_on"
     cancel_arm_until = 0.0
     toast_text = ""
@@ -653,9 +667,15 @@ def main():
                 return lab
         return "10 分钟"
 
+    def awake_index(lim):
+        for i, (sec, _lab) in enumerate(AW_LIMITS):
+            if sec == lim:
+                return i
+        return 0
+
     def sync_awake(st):
         """把共享状态同步到菜单本地变量，返回 (was_on, now_on)。"""
-        nonlocal awake_on, awake_limit, awake_until
+        nonlocal awake_on, awake_limit, awake_until, awake_sel
         if not isinstance(st, dict):
             return awake_on, awake_on
         was = awake_on
@@ -663,6 +683,7 @@ def main():
         lim = st.get("limit")
         if lim in (600, 1200, 1800, 0):
             awake_limit = lim
+        awake_sel = awake_index(awake_limit)
         awake_until = float(st.get("until") or 0.0) if awake_on else 0.0
         return was, awake_on
 
@@ -736,12 +757,14 @@ def main():
             _clear_nosleep()
 
     def awake_toggle():
-        nonlocal modal
+        nonlocal modal, awake_sel
         if awake_on:
             awake_off("manual")
+            modal = None
             return
         awake_set(True, limit=awake_limit)
-        modal = "awake_on"           # 打开时在上屏弹窗提醒（可选倒计时 / 按任意键关）
+        awake_sel = awake_index(awake_limit)
+        modal = "awake_on"           # 打开时在下屏弹窗提醒（方向键选倒计时 / A 确定 / B 取消 / Y 关闭）
         log("awake on limit=%s pidfile=%r" % (awake_limit, _read_pidfile()))
 
     def choose_awake_limit(lim):
@@ -749,6 +772,24 @@ def main():
             return
         awake_set(True, limit=lim)
         log("awake limit=%s" % lim)
+
+    def modal_step(step, now=None):
+        """弹窗内方向键：循环切换倒计时选项，切换即生效。"""
+        nonlocal awake_sel
+        if not modal:
+            return
+        awake_sel = (awake_sel + step) % len(AW_LIMITS)
+        choose_awake_limit(AW_LIMITS[awake_sel][0])
+        note_activity(now)
+
+    def modal_close(now=None, off=False):
+        """关闭弹窗；off=True 时同时关闭防休眠（两端联动）。"""
+        nonlocal modal
+        if now is not None:
+            note_activity(now)
+        if off and awake_on:
+            awake_off("manual")
+        modal = None
 
     def refresh_hud(now):
         nonlocal hud, done_key, hud_active, hud_active_ts, hud_hold_until
@@ -942,7 +983,7 @@ def main():
             text(fsmall, awake_chip_text(now), 476, 376, P["GOLD"], center=True)
         else:
             box(356, 360, 240, 48, (40, 44, 62), P["EDGE"], 2)
-            text(fsmall, "防休眠 关", 476, 376, P["DIM"], center=True)
+            text(fsmall, "防休眠 关 · 点此设置", 476, 376, P["DIM"], center=True)
 
     def _toast_bottom(rect, box, text, fit, now):
         P = PAL
@@ -956,25 +997,37 @@ def main():
         rect(0, 0, 640, 480, (8, 10, 18), 182)
         box(64, 66, 512, 348, P["CARD"], P["GOLD"], 3)
         box(80, 82, 480, 44, P["GOLD_D"], P["GOLD"], 2)
-        text(fmed, "防休眠已开启", 320, 90, P["GOLD"], center=True)
+        text(fmed, "防休眠已开启" if awake_on else "防休眠", 320, 90, P["GOLD"], center=True)
         text(fsmall, fit(fsmall, "掌机不会因空闲休眠或合盖断开连接", 460),
              320, 142, P["BODY"], center=True)
-        text(fsmall, "选择倒计时（点选立即生效，与网页端联动）：", 320, 170, P["GRAY"], center=True)
+        text(fsmall, fit(fsmall, "方向键选择倒计时 · A 确定 · B 取消 · Y 关闭", 480),
+             320, 170, P["GRAY"], center=True)
         for i, (sec, lab) in enumerate(AW_LIMITS):
             bx = 94 + i * 115
-            sel = (awake_limit == sec)
+            sel = (awake_sel == i)
             box(bx, 192, 106, 46, P["GOLD"] if sel else P["PANEL2"],
                 P["GOLD"] if sel else P["BORDER"], 2)
             text(fsmall, lab, bx + 53, 201, P["INK"] if sel else P["BODY"], center=True)
-        if awake_limit <= 0:
-            cur = "当前：不限时，需要手动关闭"
+        if awake_on:
+            if awake_limit <= 0:
+                cur = "当前：不限时，需要手动关闭"
+            else:
+                cur = "当前：%s无操作或传输后自动关闭" % awake_label()
         else:
-            cur = "当前：%s无操作或传输后自动关闭" % awake_label()
+            cur = "当前：未开启"
         text(fsmall, fit(fsmall, cur, 460), 320, 254, P["GOLD"], center=True)
-        text(fsmall, fit(fsmall, "按任意键或点「确定」关闭提醒；之后按 Y 可手动关闭", 460),
-             320, 280, P["GRAY"], center=True)
-        box(200, 312, 240, 48, P["GOLD"], P["GOLD"], 2)
-        text(fmed, "确定", 320, 322, P["INK"], center=True)
+        if awake_on:
+            text(fsmall, fit(fsmall, "点选项立即生效；「关闭防休眠」会同时关闭掌机与网页端", 480),
+                 320, 280, P["GRAY"], center=True)
+            box(110, 312, 200, 48, P["PANEL2"], P["RED"], 2)
+            text(fmed, "关闭防休眠", 210, 322, P["RED"], center=True)
+            box(330, 312, 200, 48, P["GOLD"], P["GOLD"], 2)
+            text(fmed, "确定", 430, 322, P["INK"], center=True)
+        else:
+            text(fsmall, fit(fsmall, "选择倒计时后自动开启，与网页端联动", 470),
+                 320, 280, P["GRAY"], center=True)
+            box(200, 312, 240, 48, P["GOLD"], P["GOLD"], 2)
+            text(fmed, "确定", 320, 322, P["INK"], center=True)
 
     # ---- 上屏：状态 / 地址 / 二维码 / 按钮 ----
     def _draw_top(T_, addrs, now):
@@ -1191,11 +1244,11 @@ def main():
         if dual:
             rt = _tools(renderers[0], (panel_w, panel_h), fs)
             _draw_top(rt, addrs_cache, now)
-            if modal:
-                _modal(rt)
             sdl2.SDL_RenderPresent(renderers[0])
             rb = _tools(renderers[1], (panel_w, panel_h), fs)
             _draw_bottom(rb, now)
+            if modal:                 # 弹窗画在下屏（触摸屏），上屏保持状态显示
+                _modal(rb)
             sdl2.SDL_RenderPresent(renderers[1])
         else:
             rs = _tools(renderer.renderer, (640, 480), 1.0)
@@ -1232,22 +1285,38 @@ def main():
 
     def handle_tap(wid, lx, ly, now):
         """触摸/鼠标点击：按窗口和逻辑坐标（640×480）分发。"""
-        nonlocal modal, cancel_arm_until, done
-        if modal and wid == top_wid:     # 弹窗只在上屏，只有上屏触摸会先关弹窗
+        nonlocal modal, awake_sel, cancel_arm_until, done
+        if modal and wid == (bottom_wid if dual else top_wid):   # 弹窗在下屏（单屏时为唯一屏）
             if 192 <= ly <= 238:
                 for i, (sec, _lab) in enumerate(AW_LIMITS):
                     bx = 94 + i * 115
                     if bx <= lx <= bx + 106:
+                        awake_sel = i
                         choose_awake_limit(sec)
                         note_activity(now)
                         break
                 return
-            if 200 <= lx <= 440 and 312 <= ly <= 360:
+            if awake_on:
+                if 110 <= lx <= 310 and 312 <= ly <= 360:
+                    awake_off("manual")
+                    modal = None
+                    note_activity(now)
+                elif 330 <= lx <= 530 and 312 <= ly <= 360:
+                    modal = None
+                    note_activity(now)
+            elif 200 <= lx <= 440 and 312 <= ly <= 360:
                 modal = None
                 note_activity(now)
             return
         note_activity(now)
         if dual and wid == bottom_wid:
+            if 356 <= lx <= 596 and 360 <= ly <= 408:      # 下屏防休眠条可点击：打开 / 调整弹窗
+                if awake_on:
+                    awake_sel = awake_index(awake_limit)
+                    modal = "awake_on"
+                else:
+                    awake_toggle()
+                return
             vm, vh = hud_view(now)
             hs = vh.get("state", "idle") if vm == "xfer" else "idle"
             if vm == "xfer" and hs in ("run", "paused") and 282 <= ly <= 340:
@@ -1274,18 +1343,27 @@ def main():
                     done = True
 
     def dismiss_or_act_key(action, now):
-        """键盘/手柄按键：弹窗打开时任意键先关弹窗；否则执行 A/Y/B。"""
-        nonlocal modal, done
+        """键盘/手柄按键（弹窗未打开时）：执行 A/Y/B。"""
+        nonlocal done
         note_activity(now)
-        if modal:
-            modal = None
-            return
         if action == "A":
             toggle_service()
         elif action == "Y":
             awake_toggle()
         elif action == "B":
             done = True
+
+    # 方向键：直接读 retrogame_joypad 的 evdev 事件（SDL 下方向键编号不稳定）
+    evfd = None
+    evbuf = b""
+    EV_SIZE = struct.calcsize("llHHi")
+    try:
+        ep = _joy_evdev_path()
+        if ep:
+            evfd = os.open(ep, os.O_RDONLY | os.O_NONBLOCK)
+            log("evdev dpad: %s" % ep)
+    except OSError:
+        evfd = None
 
     done = False
     last_poll = 0.0
@@ -1321,7 +1399,14 @@ def main():
                     b = event.jbutton.button
                     log("joy button %d" % b)
                     if modal:
-                        dismiss_or_act_key("", now)
+                        if b == BTN_A:
+                            modal_close(now)              # 确定
+                        elif b == BTN_B:
+                            modal_close(now)              # 取消（选项已即时生效）
+                        elif b == BTN_Y:
+                            modal_close(now, off=True)    # 关闭防休眠
+                        else:
+                            note_activity(now)
                     elif b == BTN_A:
                         dismiss_or_act_key("A", now)
                     elif b == BTN_Y:
@@ -1330,10 +1415,30 @@ def main():
                         dismiss_or_act_key("B", now)
                     else:
                         note_activity(now)
+                elif et == getattr(sdl2, "SDL_JOYHATMOTION", -1):
+                    hv = event.jhat.value
+                    if modal:
+                        if hv & sdl2.SDL_HAT_LEFT or hv & sdl2.SDL_HAT_UP:
+                            modal_step(-1, now)
+                        elif hv & sdl2.SDL_HAT_RIGHT or hv & sdl2.SDL_HAT_DOWN:
+                            modal_step(1, now)
+                    else:
+                        note_activity(now)
                 elif et == sdl2.SDL_KEYDOWN:
                     k = event.key.keysym.sym
                     if modal:
-                        dismiss_or_act_key("", now)
+                        if k in (sdl2.SDLK_LEFT, sdl2.SDLK_UP):
+                            modal_step(-1, now)
+                        elif k in (sdl2.SDLK_RIGHT, sdl2.SDLK_DOWN):
+                            modal_step(1, now)
+                        elif k in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE):
+                            modal_close(now)
+                        elif k == sdl2.SDLK_ESCAPE:
+                            modal_close(now)
+                        elif k == sdl2.SDLK_y:
+                            modal_close(now, off=True)
+                        else:
+                            note_activity(now)
                     elif k in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE):
                         dismiss_or_act_key("A", now)
                     elif k == sdl2.SDLK_y:
@@ -1349,6 +1454,30 @@ def main():
                     lx = max(0, min(639, lx))
                     ly = max(0, min(479, ly))
                     handle_tap(event.button.windowID, lx, ly, now)
+            # 读手柄方向键（evdev）：弹窗打开时左右/上下切换倒计时选项
+            if evfd is not None:
+                try:
+                    chunk = os.read(evfd, EV_SIZE * 32)
+                    if chunk:
+                        evbuf += chunk
+                        while len(evbuf) >= EV_SIZE:
+                            raw, evbuf = evbuf[:EV_SIZE], evbuf[EV_SIZE:]
+                            _s, _us, etyp, ecode, eval_ = struct.unpack("llHHi", raw)
+                            if etyp == 1 and eval_ == 1:      # EV_KEY 按下
+                                if ecode in (0x222, 0x220):   # BTN_DPAD_LEFT / UP
+                                    if modal:
+                                        modal_step(-1, now)
+                                    else:
+                                        note_activity(now)
+                                elif ecode in (0x223, 0x221): # BTN_DPAD_RIGHT / DOWN
+                                    if modal:
+                                        modal_step(1, now)
+                                    else:
+                                        note_activity(now)
+                except BlockingIOError:
+                    pass
+                except OSError:
+                    evfd = None
 
             # 每 0.35 秒：查服务、拉 HUD、维护防休眠倒计时、刷新地址
             if now - last_poll >= 0.25:
@@ -1387,6 +1516,7 @@ def main():
                         was_on = awake_on
                         sync_awake(st)
                         if was_on and not awake_on:
+                            modal = None
                             rsn = st.get("reason") or "off"
                             by = st.get("by") or ""
                             if rsn == "idle":
@@ -1437,6 +1567,11 @@ def main():
                 draw_all()
             sdl2.SDL_Delay(30)
     finally:
+        if evfd is not None:
+            try:
+                os.close(evfd)
+            except OSError:
+                pass
         if _awake is not None:
             try:
                 _awake.release(NOSLEEP_OWNER)
