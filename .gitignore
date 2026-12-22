@@ -13,3 +13,7 @@ dist/
 
 # WorkBuddy canvas metadata (not part of the project)
 *.miora
+
+# 在线素材库接口地址/密钥，只放在设备卡上，不入库
+banana/cfm_media_online.json
+cfm_media_online.json

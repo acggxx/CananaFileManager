@@ -79,7 +79,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.20"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.0.22"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
@@ -702,7 +702,8 @@ def main():
 
     def awake_chip_text(now):
         if awake_limit <= 0:
-            return "防休眠 开 ∞"
+            # 只写中文字形：中文字体里没有 ∞（U+221E），画出来是一个乱码方框
+            return "防休眠 开 不限时"
         return "防休眠 开 " + mmss(awake_until - now)
 
     def ensure_awake_file():
@@ -1052,7 +1053,7 @@ def main():
                                   else "端口 %d" % HTTP_PORT), 190), 202, 118, P["BODY"])
         if awake_on:
             box(412, 102, 184, 50, P["GOLD_D"], P["GOLD"], 2)
-            text(fsmall, awake_chip_text(now), 504, 118, P["GOLD"], center=True)
+            text(fsmall, fit(fsmall, awake_chip_text(now), 168), 504, 118, P["GOLD"], center=True)
         else:
             box(412, 102, 184, 50, (40, 44, 62), P["EDGE"], 2)
             text(fsmall, "防休眠 关", 504, 118, P["DIM"], center=True)

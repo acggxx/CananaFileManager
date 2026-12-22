@@ -433,7 +433,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.20"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.22"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -1807,6 +1807,7 @@ html.dark header .wk.onwarn{background:#4a3a0f;border-color:#6b5416;color:#ffe9b
 <a class="root" href="@@LIB@@">🎮 游戏管理</a>
 <span class="libtag">🛒 商店管理</span>
 <a class="root" href="@@THEME@@" title="主题管理">🎨 主题管理</a>
+
 <span class="sp"></span>
 <button id="wk" class="wk" onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button>
 <button id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>
@@ -2443,4 +2444,5 @@ def render_store(root_key=None, roots=None):
     return (STORE_TPL
             .replace("@@HOME@@", "/?root=" + q)
             .replace("@@LIB@@", "/library?root=" + q)
-            .replace("@@THEME@@", "/themes?root=" + q))
+            .replace("@@THEME@@", "/themes?root=" + q)
+            .replace("@@MEDIA@@", "/media?root=" + q))

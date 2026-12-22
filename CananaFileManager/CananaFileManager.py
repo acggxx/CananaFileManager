@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.20）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.22）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -52,6 +52,11 @@ try:                      # 主机端防休眠（合盖不断连）：独立模�
     import awake as _awake
 except Exception:         # pragma: no cover
     _awake = None
+
+try:                      # 素材刮削（封面 / 实体卡带 / 卡带标签）：独立模块
+    import media as _mediapage
+except Exception:         # pragma: no cover
+    _mediapage = None
 
 
 # ---------- 配置 ----------
@@ -4173,6 +4178,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
                .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
                .replace("@@THEMELINK@@", "/themes?root=%s" % urllib.parse.quote(root_key))
+               .replace("@@MEDIALINK@@", "/media?root=%s" % urllib.parse.quote(root_key))
                .replace("@@BKBTNS@@", bk_btns)
                .replace("@@ROOTJS@@", json.dumps(root_key))
                .replace("@@PATHJS@@", json.dumps(rel))
@@ -4275,7 +4281,7 @@ def _awake_status():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.20"
+    server_version = "CananaFileManager/1.0.22"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4501,6 +4507,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
         q = self._begin()
         root_key = (q.get("root") or ["card1"])[0]
         rel = (q.get("p") or [""])[0]
+
+        # ---------- 素材刮削：按勾选写入（apply）/ 启动在线刮削（scrape）；请求体 JSON ----------
+        if u.path in ("/api/media/apply", "/api/media/scrape", "/api/media/stop"):
+            if _mediapage is None:
+                return self._json({"ok": False, "error": "media module missing"}, 404)
+            base = root_path(root_key)
+            if base is None:
+                return self._json({"ok": False, "error": "这张卡没有插入或目录不存在"}, 404)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if u.path == "/api/media/apply" and n <= 0:
+                return self._json({"ok": False, "error": "请求体为空"}, 400)
+            if n > (1 << 20):
+                self.close_connection = True
+                return self._json({"ok": False, "error": "请求体太大（上限 1 MB）"}, 413)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+            except Exception:
+                return self._json({"ok": False, "error": "请求体不是合法 JSON"}, 400)
+            if u.path == "/api/media/scrape":
+                # 自动刮削第一阶段会从卡1 / 卡2 两张卡里找天马 / ES 素材；把现有卡根目录一起带上
+                if not isinstance(body, dict):
+                    body = {}
+                body.setdefault("roots", [p for _k, _lz, _le, p in ROOTS if os.path.isdir(p)])
+            try:
+                res = _mediapage.api(u.path, q, body, base)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json(res)
 
         # ---------- 主题管理：导入本地主题 ZIP（请求体为 ZIP 字节，?name=文件名） ----------
         if u.path == "/api/themes/import":
@@ -4799,6 +4836,40 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if _themepage is None:
                 return self._json({"ok": False, "error": "themes module missing"}, 404)
             return self._json(_themepage.api(u.path, q))
+
+        # ---------- 素材刮削：页面 + 接口（卡上素材包 → roms/<平台>/media/<槽位>） ----------
+        if u.path in ("/media", "/media/"):
+            if _mediapage is None:
+                return self.send_error(404, "media module missing")
+            if root_path(root_key) is None:
+                for _k, _lz, _le, _p in ROOTS:
+                    if os.path.isdir(_p):
+                        root_key = _k
+                        break
+            try:
+                awjs = getattr(_themepage, "AW_JS", "") if _themepage is not None else ""
+                awin = getattr(_themepage, "AW_INIT", "awInit();\n") if _themepage is not None else ""
+                body = _mediapage.render_page(root_key, ROOTS, awjs, awin).encode("utf-8")
+            except Exception as e:
+                return self.send_error(500, "media render failed: %s" % e)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if u.path.startswith("/api/media/"):
+            if _mediapage is None:
+                return self._json({"ok": False, "error": "media module missing"}, 404)
+            base = root_path(root_key)
+            if base is None:
+                return self._json({"ok": False, "error": "这张卡没有插入或目录不存在"}, 404)
+            try:
+                res = _mediapage.api(u.path, q, None, base)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json(res)
 
         # ---------- 商店管理：页面 + 接口（包装 BananaOS 的 rocknixds-store） ----------
         if u.path in ("/store", "/store/"):

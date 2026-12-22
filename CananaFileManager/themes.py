@@ -23,6 +23,10 @@
   /api/themes/apply?file=    应用已安装的主题 JSON：写入主题设置并立即刷新主菜单
   /api/themes/restore        恢复默认主题设置并立即刷新主菜单（保留已安装的主题文件）
   POST /api/themes/import?name=...   请求体为 ZIP 字节，校验后自动解压覆盖安装（不自动应用主题）
+胖头鱼魔改主题包（Edge 3D）：ZIP 根目录主题 JSON 含 "edge3d": {"dir": "edge3d", "version": ...}，
+负载目录是 Edge 3D 应用。导入时校验 SHA256SUMS 并安装到 /data/store/apps/edge-3d（注册 Apps 开关），
+主题库只写入口标记 JSON + 图标预览；「应用主题」不写 theme 设置，改为切换主菜单到 Edge 3D；
+「恢复默认」若当前在 Edge 3D 则先切回原版。
 """
 import hashlib
 import html
@@ -35,6 +39,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -55,7 +60,7 @@ MANIFEST = os.path.join(LEGACY_LIB_DIR, "applied.json")
 SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.20"
+UA = "CananaFileManager/1.0.22"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
@@ -64,6 +69,14 @@ MAX_NEST_DEPTH = 4            # 最多向下展开几层 ZIP
 MAX_NEST_ITEMS = 200          # 一次合集包最多列出的主题数
 MAX_NEST_BYTES = 256 << 20    # 递归读取内层 ZIP 的累计字节上限（防压缩炸弹）
 IMPORT_STAGE_DIR = os.path.join(CACHE_DIR, "import")   # 合集包解出的待选主题临时目录（TTL 清理）
+# 胖头鱼魔改主题包（Edge 3D）：ZIP 根目录主题 JSON 带 "edge3d": {"dir":"edge3d",...}，
+# 负载目录是 Edge 3D 应用（banana-ui* / control.py / edge-session ...）。导入时安装到 EDGE_APP，
+# 「应用主题」触发切换 Edge 3D 界面；「恢复默认」切回原版。
+EDGE_APP = os.environ.get("CFM_EDGE_APP") or "/data/store/apps/edge-3d"
+EDGE_STATE = os.environ.get("CFM_EDGE_STATE") or "/run/banana/edge-3d"
+EDGE_SESSION = os.environ.get("CFM_EDGE_SESSION") or "/usr/bin/banana-ui-session"
+EDGE_PROGS = ("banana-ui", "banana-ui-cn", "banana-ui-stock")
+EDGE_PREVIEW = "Edge3D-preview.png"
 IMPORT_STAGE_TTL = 1800
 MIRRORS = [u.strip() for u in (os.environ.get("CFM_THEME_MIRRORS") if os.environ.get("CFM_THEME_MIRRORS") is not None else "https://gh-proxy.com/,https://ghfast.top/").split(",") if u.strip()]
 # GitHub Pages（Fastly）官方 IP：掌机 DNS 给出的节点时快时慢 / 偶发连不上，
@@ -123,7 +136,8 @@ def _theme_meta_from_json(path, entry="", d=None):
     """读取 /data/banana/themes 根目录的主题 JSON：返回与 _theme_meta_from_zip 类似的元数据。
     可选传入已解析的 d（批量列表时避免重复读同一文件）。"""
     info = {"ok": False, "entry": entry or os.path.basename(path), "id": "", "name": "", "author": "",
-            "description": "", "type": "", "base": "", "accent": "", "version": "", "size": 0, "mtime": 0, "error": ""}
+            "description": "", "type": "", "base": "", "accent": "", "version": "", "size": 0, "mtime": 0,
+            "edge3d": False, "error": ""}
     d = _read_theme_json(path) if d is None else d
     if d is None:
         info["error"] = "不是有效的 BananaOS 主题 JSON（缺少 name / colors / screens）"
@@ -143,7 +157,11 @@ def _theme_meta_from_json(path, entry="", d=None):
     _ac = d.get("accent")
     info["accent"] = str(_ac if isinstance(_ac, str) else ((_ac or {}).get("base") if isinstance(_ac, dict) else "") or "")
     info["version"] = str(d.get("version") or "")
-    info["type"] = "layout" if "screens" in d else "color"
+    if isinstance(d.get("edge3d"), dict):
+        info["edge3d"] = True
+        info["type"] = "edge3d"
+    else:
+        info["type"] = "layout" if "screens" in d else "color"
     return info
 
 
@@ -750,7 +768,8 @@ def _pick_zip_preview(path, which="top"):
 
 def _theme_meta_from_zip(path):
     """读取主题 ZIP 根目录的入口 JSON：返回 {ok, entry, id, name, type, base, version, size, error}"""
-    info = {"ok": False, "entry": "", "id": "", "name": "", "author": "", "description": "", "type": "", "base": "", "version": "", "size": os.path.getsize(path), "error": ""}
+    info = {"ok": False, "entry": "", "id": "", "name": "", "author": "", "description": "", "type": "", "base": "",
+            "version": "", "size": os.path.getsize(path), "edge3d": False, "edge3d_dir": "", "edge3d_version": "", "error": ""}
     try:
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
@@ -785,7 +804,13 @@ def _theme_meta_from_zip(path):
             info["description"] = str(d.get("description") or "")
             info["base"] = str(d.get("base") or "")
             info["version"] = str(d.get("version") or "")
-            info["type"] = "layout" if "screens" in d else "color"
+            if isinstance(d.get("edge3d"), dict):
+                info["edge3d"] = True
+                info["edge3d_dir"] = str(d["edge3d"].get("dir") or "edge3d").replace("\\", "/").strip("/") or "edge3d"
+                info["edge3d_version"] = str(d["edge3d"].get("version") or "")
+                info["type"] = "edge3d"
+            else:
+                info["type"] = "layout" if "screens" in d else "color"
             # 资源清单：根目录的文件夹与文件
             info["has_folder"] = any("/" in x for x in names)
             # 包内适合当预览图的图片（首页截图 / 背景图等），没有为空
@@ -1041,6 +1066,8 @@ def _local_build(names):
             continue
         it = dict(meta)
         rec = installed.get(n) or {}
+        it["edge3d"] = bool(meta.get("edge3d") or rec.get("edge3d"))
+        it["edge3d_version"] = str(rec.get("edge3d_version") or "")
         total = 0
         for f in (rec.get("files") or []):
             rel = str(f).replace("\\", "/").lstrip("/")
@@ -1052,6 +1079,8 @@ def _local_build(names):
                     total += os.path.getsize(fp)
             except OSError:
                 pass
+        if rec.get("edge3d"):
+            total = int(rec.get("package_size") or 0) or total
         if total <= 0:
             total = meta.get("size", 0)
         it["file"] = n
@@ -1568,31 +1597,83 @@ def delete_local(file):
 
 
 # ---------- 应用 / 恢复默认 ----------
-def _reload_menu():
-    """让掌机主菜单立刻应用新主题：向 banana-ui 发 SIGINT（正常退出、不播关机动画），
-    init 的 respawn 会立刻重新拉起 banana-ui-session 并读取 settings.conf 的新主题。
-    若此时有游戏/应用在前台（banana-ui 正在等待子进程），信号会在它退出后生效，不会打断游戏。"""
-    pids = []
+def _proc_text(path, nul_to_space=False):
     try:
-        for d in os.listdir("/proc"):
-            if not d.isdigit():
-                continue
-            try:
-                with open("/proc/%s/comm" % d, "r", encoding="utf-8", errors="replace") as f:
-                    comm = f.read().strip()
-            except OSError:
-                continue
-            if comm == "banana-ui":
-                pids.append(int(d))
+        if nul_to_space:
+            with open(path, "rb") as f:
+                return f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
     except OSError:
-        return []
+        return ""
+
+
+def _menu_exe_name(name):
+    """主菜单可执行文件名：官方 banana-ui、Edge 3D 补丁的 banana-ui-cn / banana-ui-stock。
+    排除启动脚本 banana-ui-session（comm 会被截断成 banana-ui-sessi，不能误杀）。"""
+    n = os.path.basename((name or "").strip().strip('"').strip("'")).lower().replace("_", "-")
+    if not n.startswith("banana-ui"):
+        return False
+    if n.startswith("banana-ui-sess"):
+        return False
+    return True
+
+
+def _reload_menu():
+    """让掌机主菜单立刻应用新主题：向主菜单进程发 SIGINT（正常退出、不播关机动画），
+    init 的 respawn 会立刻重新拉起 banana-ui-session 并读取 settings.conf 的新主题。
+    若此时有游戏/应用在前台（主菜单正在等待子进程），信号会在它退出后生效，不会打断游戏。
+    进程识别同时看 /proc/<pid>/comm、cmdline 与 exe，兼容官方 banana-ui 与 Edge 3D 补丁的
+    banana-ui-cn / banana-ui-stock；诊断写到 theme-cache/reload-debug.txt。"""
+    me = os.getpid()
+    pids, dbg = [], []
+    try:
+        names = os.listdir("/proc")
+    except OSError as e:
+        names = []
+        dbg.append("listdir /proc 失败：%s" % e)
+    for d in names:
+        if not d.isdigit() or int(d) == me:
+            continue
+        comm = _proc_text("/proc/%s/comm" % d)
+        cmd = _proc_text("/proc/%s/cmdline" % d, True)
+        try:
+            exe = os.readlink("/proc/%s/exe" % d)
+        except OSError:
+            exe = ""
+        argv = (cmd or "").split()
+        hit = (_menu_exe_name(comm)
+               or _menu_exe_name(exe)
+               or any(_menu_exe_name(a) for a in argv))
+        if hit:
+            pids.append(int(d))
+            dbg.append("HIT pid=%s comm=%r exe=%r cmd=%r" % (d, comm, exe, cmd[:120]))
     sent = []
     for pid in pids:
         try:
             os.kill(pid, signal.SIGINT)
             sent.append(pid)
+        except OSError as e:
+            dbg.append("kill %s 失败：%s" % (pid, e))
+    if not sent:
+        dbg.append("未找到/未能通知主菜单进程（共扫描 %d 个进程）" % len(names))
+        try:
+            seen = []
+            for d in names[:200]:
+                if d.isdigit():
+                    c = _proc_text("/proc/%s/comm" % d)
+                    if c:
+                        seen.append("%s:%s" % (d, c))
+            dbg.append("进程列表：" + ", ".join(seen[:80]))
         except OSError:
             pass
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(os.path.join(CACHE_DIR, "reload-debug.txt"), "w", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + " sent=%r\n" % (sent,))
+            f.write("\n".join(dbg[:120]) + "\n")
+    except OSError:
+        pass
     return sent
 
 
@@ -1701,8 +1782,378 @@ def _remove_managed(files):
     return removed
 
 
+# ---------- 胖头鱼魔改主题包（Edge 3D） ----------
+def _edge_check_installed():
+    """返回已安装的 Edge 3D 版本（没装或目录损坏返回空串）。"""
+    try:
+        with open(os.path.join(EDGE_APP, "VERSION"), encoding="utf-8") as f:
+            ver = f.read().strip()
+    except OSError:
+        return ""
+    if not os.path.isfile(os.path.join(EDGE_APP, "control.py")):
+        return ""
+    return ver
+
+
+def _menu_procs():
+    """当前所有主菜单进程 [(pid, exe)]（官方 banana-ui 或 Edge 的 banana-ui-cn/-stock；不含启动脚本）。"""
+    me = os.getpid()
+    out = []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return out
+    for d in names:
+        if not d.isdigit() or int(d) == me:
+            continue
+        comm = _proc_text("/proc/%s/comm" % d)
+        cmd = _proc_text("/proc/%s/cmdline" % d, True)
+        try:
+            exe = os.readlink("/proc/%s/exe" % d)
+        except OSError:
+            exe = ""
+        argv = (cmd or "").split()
+        if (_menu_exe_name(comm) or _menu_exe_name(exe)
+                or any(_menu_exe_name(a) for a in argv)):
+            out.append((int(d), exe))
+    return out
+
+
+def _edge_menu_pids():
+    """正在运行的 Edge 3D 主菜单进程（可执行文件位于 EDGE_APP 下）。"""
+    app = os.path.realpath(EDGE_APP).rstrip("/") + "/"
+    out = []
+    for pid, exe in _menu_procs():
+        if not exe:
+            continue
+        e = os.path.realpath(exe)
+        if e.startswith(app) and os.path.basename(e) in EDGE_PROGS:
+            out.append(pid)
+    return out
+
+
+def _edge_session_mounted():
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as f:
+            for row in f:
+                parts = row.split()
+                if len(parts) > 4 and parts[4] == EDGE_SESSION:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
+def _edge_activate():
+    """切换到 Edge 3D 界面：把一次性启动脚本 bind mount 到 banana-ui-session，
+    再向原版主菜单发 SIGINT，由 init 重新拉起会话进入 Edge（与 control.py toggle 等价）。"""
+    if _edge_menu_pids():
+        return True, "already"
+    if _edge_session_mounted():
+        return False, "已有临时会话挂载，请重启掌机后再试"
+    if not os.path.isfile(EDGE_SESSION):
+        return False, "掌机上找不到主菜单启动脚本：%s" % EDGE_SESSION
+    try:
+        os.makedirs(EDGE_STATE, exist_ok=True)
+        orig = os.path.join(EDGE_STATE, "stock-session")
+        with open(EDGE_SESSION, "rb") as f:
+            orig_data = f.read()
+        with open(orig, "wb") as f:
+            f.write(orig_data)
+        sp = os.path.join(EDGE_STATE, "launch-once")
+        script = (
+            "#!/bin/sh\n"
+            "umount -l %s || exec /bin/sh %s\n"
+            "for arg in $(cat /proc/cmdline); do\n"
+            ' case "$arg" in\n'
+            '  banana.top=*) export BANANA_TOP=${arg#*=} ;;\n'
+            '  banana.touch=*) export BANANA_TOUCH=${arg#*=} ;;\n'
+            " esac\n"
+            "done\n"
+            "/usr/libexec/banana/systems-merge >/dev/null 2>&1\n"
+            "[ ! -s /run/banana/systems.conf ] || export BANANA_SYSTEMS=/run/banana/systems.conf\n"
+            "exec sh %s/edge-session >> %s/session.log 2>&1\n"
+        ) % (EDGE_SESSION, orig, EDGE_APP, EDGE_STATE)
+        with open(sp, "w", encoding="utf-8") as f:
+            f.write(script)
+        os.chmod(sp, 0o755)
+    except OSError as e:
+        return False, "准备 Edge 3D 启动脚本失败：%s" % e
+    pids = [pid for pid, _ in _menu_procs()]
+    if not pids:
+        return False, "没找到正在运行的主菜单进程（稍后重试或重启掌机）"
+    r = subprocess.run(["mount", "-o", "bind", sp, EDGE_SESSION], capture_output=True, text=True)
+    if r.returncode != 0:
+        msg = ((r.stderr or r.stdout or "").strip().splitlines() or [""])[-1]
+        return False, "挂载 Edge 3D 启动脚本失败：%s" % (msg or ("退出码 %s" % r.returncode))
+    sent = 0
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGINT)
+            sent += 1
+        except OSError:
+            pass
+    if not sent:
+        subprocess.run(["umount", EDGE_SESSION], capture_output=True)
+        return False, "无法通知主菜单进程"
+    for _ in range(70):
+        if not _edge_session_mounted():
+            return True, "started"
+        time.sleep(0.1)
+    subprocess.run(["umount", EDGE_SESSION], capture_output=True)
+    return False, "等待 Edge 3D 接管超时（已恢复原版启动脚本）"
+
+
+def _edge_stop():
+    """从 Edge 3D 界面切回原版（向 Edge 主菜单发 SIGINT，由 edge-session 回退到原版会话）。"""
+    pids = _edge_menu_pids()
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGINT)
+        except OSError:
+            pass
+    for _ in range(25):
+        if not _edge_menu_pids():
+            break
+        time.sleep(0.15)
+    if _edge_session_mounted():
+        subprocess.run(["umount", "-l", EDGE_SESSION], capture_output=True)
+    return True
+
+
+def _wait_stock_menu(timeout=5.0):
+    """等 Edge 3D 退出、原版主菜单出现；返回原版主菜单 pid 列表（超时返回空）。"""
+    end = time.time() + timeout
+    while time.time() < end:
+        if not _edge_menu_pids():
+            pids = [pid for pid, _ in _menu_procs()]
+            if pids:
+                return pids
+        time.sleep(0.1)
+    return []
+
+
+def _edge_install_payload(zip_path, prefix="edge3d"):
+    """把 ZIP 里 prefix/ 下的 Edge 3D 负载校验（SHA256SUMS）后安装到 EDGE_APP，并运行 control.py install 注册。返回版本号。"""
+    prefix = str(prefix or "edge3d").replace("\\", "/").strip("/") or "edge3d"
+    parent = os.path.dirname(os.path.abspath(EDGE_APP)) or "."
+    os.makedirs(parent, exist_ok=True)
+    tmpdir = tempfile.mkdtemp(prefix=".edge-3d-", dir=parent)
+    payload = os.path.join(tmpdir, "incoming")
+    os.makedirs(payload, exist_ok=True)
+    old, placed = "", False
+    try:
+        plan, total = [], 0
+        with zipfile.ZipFile(zip_path) as z:
+            for zi in z.infolist():
+                raw = zi.filename.replace("\\", "/")
+                if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+                    raise ValueError("胖头鱼魔改主题包里有绝对路径：%s" % raw)
+                parts = [p for p in raw.split("/") if p not in ("", ".")]
+                if not parts or any(p == ".." for p in parts):
+                    continue
+                if parts[0] != prefix or zi.is_dir() or raw.endswith("/"):
+                    continue
+                rel = parts[1:]
+                if not rel:
+                    continue
+                mode = (zi.external_attr >> 16) & 0xFFFF
+                if mode and stat.S_ISLNK(mode):
+                    raise ValueError("胖头鱼魔改主题包里有符号链接：%s" % raw)
+                total += zi.file_size
+                if len(plan) > 64 or total > (64 << 20):
+                    raise ValueError("胖头鱼魔改主题包内容异常（文件过多或过大）")
+                plan.append((zi, rel))
+            if not plan:
+                raise ValueError("胖头鱼魔改主题包里找不到 Edge 3D 负载目录：%s/" % prefix)
+            for zi, rel in plan:
+                dst = os.path.join(payload, *rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with z.open(zi) as src, open(dst, "wb") as f:
+                    shutil.copyfileobj(src, f, 64 << 10)
+        sums_p = os.path.join(payload, "SHA256SUMS.txt")
+        if not os.path.isfile(sums_p):
+            raise ValueError("胖头鱼魔改主题包缺少 SHA256SUMS.txt，无法校验完整性")
+        with open(sums_p, encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        checked = 0
+        for ln in lines:
+            ln = ln.strip()
+            if not ln:
+                continue
+            pair = ln.split(None, 1)
+            if len(pair) != 2:
+                raise ValueError("SHA256SUMS.txt 格式错误")
+            want, nm = pair[0].lower(), pair[1].strip().lstrip("*")
+            if "/" in nm or "\\" in nm or ".." in nm:
+                raise ValueError("SHA256SUMS.txt 里有非法文件名：%s" % nm)
+            fp = os.path.join(payload, nm)
+            if not os.path.isfile(fp):
+                raise ValueError("胖头鱼魔改主题包缺少文件：%s" % nm)
+            h = hashlib.sha256()
+            with open(fp, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() != want:
+                raise ValueError("胖头鱼魔改主题包校验失败：%s 与 SHA256SUMS.txt 不一致" % nm)
+            checked += 1
+        if checked < 4:
+            raise ValueError("SHA256SUMS.txt 内容不完整")
+        if not any(os.path.isfile(os.path.join(payload, n)) for n in EDGE_PROGS):
+            raise ValueError("胖头鱼魔改主题包里没有 Edge 3D 主程序（banana-ui*）")
+        for n in ("control.py", "install.py", "edge-session") + EDGE_PROGS:
+            fp = os.path.join(payload, n)
+            if os.path.isfile(fp):
+                os.chmod(fp, 0o755)
+        try:
+            with open(os.path.join(payload, "VERSION"), encoding="utf-8") as f:
+                ver = f.read().strip()
+        except OSError:
+            ver = ""
+        if os.path.lexists(EDGE_APP):
+            if (os.path.islink(EDGE_APP) or not os.path.isdir(EDGE_APP)
+                    or not os.path.isfile(os.path.join(EDGE_APP, "control.py"))):
+                raise ValueError("目标位置已有同名但不是 Edge 3D 应用的目录：%s" % EDGE_APP)
+            if _edge_menu_pids():
+                raise ValueError("Edge 3D 正在运行：请先「恢复默认主题」切回原版界面或重启掌机后再安装/升级")
+            old = EDGE_APP + ".old-%d" % int(time.time())
+            os.rename(EDGE_APP, old)
+        os.rename(payload, EDGE_APP)
+        placed = True
+        try:
+            r = subprocess.run([sys.executable or "python3", "-B", os.path.join(EDGE_APP, "control.py"), "install"],
+                               capture_output=True, text=True, timeout=90)
+        except Exception as e:
+            raise ValueError("运行 Edge 3D 安装注册失败：%s" % e)
+        if r.returncode != 0:
+            lines = ((r.stderr or r.stdout or "").strip().splitlines())
+            raise ValueError("注册 Edge 3D 到掌机应用失败：%s" % (lines[-1] if lines else ("退出码 %s" % r.returncode)))
+        if old:
+            shutil.rmtree(old, ignore_errors=True)
+            old = ""
+        return ver
+    except Exception:
+        # 回滚：撤掉新目录，恢复旧版本，清理临时目录
+        try:
+            if placed and os.path.isdir(EDGE_APP):
+                shutil.rmtree(EDGE_APP, ignore_errors=True)
+            if old and os.path.isdir(old) and not os.path.exists(EDGE_APP):
+                os.rename(old, EDGE_APP)
+                old = ""
+        except Exception:
+            pass
+        raise
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _install_edge3d_zip(zip_path, meta, source="import", activate=False):
+    """安装胖头鱼魔改主题包（Edge 3D）：负载装到 EDGE_APP，主题库只放入口标记 JSON + 图标预览。"""
+    _ensure_dirs()
+    entry = meta.get("entry") or ""
+    if not entry:
+        return {"ok": False, "error": "胖头鱼魔改主题包缺少入口 JSON"}
+    try:
+        ver = _edge_install_payload(zip_path, meta.get("edge3d_dir") or "edge3d")
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+    stem = entry[:-5] if entry.lower().endswith(".json") else entry
+    preview_written = ""
+    try:
+        with zipfile.ZipFile(zip_path) as z:
+            raw = z.read(entry)
+            if len(raw) > (1 << 20):
+                raise ValueError("入口 JSON 过大")
+            try:
+                obj = json.loads(raw.decode("utf-8", "replace"))
+            except Exception:
+                obj = {}
+            if isinstance(obj, dict):
+                obj["preview"] = EDGE_PREVIEW
+                obj["version"] = ver or obj.get("version") or ""
+                raw = json.dumps(obj, ensure_ascii=False, indent=2).encode("utf-8")
+            os.makedirs(LIB_DIR, exist_ok=True)
+            dst = os.path.join(LIB_DIR, entry)
+            tmp = dst + ".tmp-%d" % os.getpid()
+            with open(tmp, "wb") as f:
+                f.write(raw)
+            os.replace(tmp, dst)
+            pref = meta.get("edge3d_dir") or "edge3d"
+            icon_name = pref + "/icon.png"
+            if icon_name in z.namelist():
+                with open(os.path.join(LIB_DIR, EDGE_PREVIEW), "wb") as f:
+                    f.write(z.read(icon_name))
+                preview_written = EDGE_PREVIEW
+    except Exception as e:
+        return {"ok": True, "warning": "Edge 3D 已安装，但写入主题入口失败：%s" % e,
+                "file": entry, "entry": entry, "name": meta.get("name") or entry, "type": "edge3d",
+                "edge3d": True, "edge3d_version": ver, "dest": EDGE_APP, "count": 1, "written": [entry],
+                "source": source, "applied_auto": False, "setting_ok": False, "setting_error": "",
+                "theme_value": "", "before": "", "reloaded": 0, "description": meta.get("description") or ""}
+    m = _load_manifest()
+    files = [entry] + ([preview_written] if preview_written else [])
+    rec = _mark_installed(m, entry, files, name=meta.get("name") or entry, source=source, theme_value="")
+    rec["edge3d"] = True
+    rec["edge3d_version"] = ver
+    rec["package_size"] = meta.get("size") or 0
+    m.setdefault("installed", {})[entry] = rec
+    _write_manifest(m)
+    res = {"ok": True, "file": entry, "entry": entry, "name": meta.get("name") or entry,
+           "description": meta.get("description") or "", "type": "edge3d", "dest": EDGE_APP,
+           "count": len(files), "written": files, "edge3d": True, "edge3d_version": ver,
+           "source": source, "applied_auto": False, "setting_ok": False, "setting_error": "",
+           "theme_value": "", "before": "", "reloaded": 0}
+    if activate:
+        r = _apply_edge3d(entry, m=m)
+        res.update({k: r.get(k) for k in ("setting_ok", "setting_error", "before", "reloaded", "theme_value")})
+        res["applied_auto"] = bool(r.get("ok"))
+        if not r.get("ok"):
+            res["warning"] = r.get("error") or "Edge 3D 已安装，但启用失败"
+        else:
+            res["active"] = True
+    return res
+
+
+def _apply_edge3d(entry, m=None):
+    """应用胖头鱼魔改主题包：不写 theme 设置，直接切换掌机主菜单到 Edge 3D 界面。"""
+    _ensure_dirs()
+    ver = _edge_check_installed()
+    if not ver:
+        return {"ok": False, "error": "还没有安装 Edge 3D 应用：请先「导入本地主题」上传胖头鱼魔改主题包 ZIP"}
+    meta = _theme_meta_from_json(os.path.join(LIB_DIR, entry), entry)
+    if m is None:
+        m = _load_manifest()
+    before = ""
+    try:
+        with open(SETTINGS_CONF, encoding="utf-8", errors="replace") as f:
+            mm = re.search(r"^[ \t]*theme[ \t]*=[ \t]*(.*?)[ \t]*$", f.read(), re.M)
+            before = mm.group(1).strip() if mm else ""
+    except Exception:
+        pass
+    if not m.get("orig_theme"):
+        m["orig_theme"] = before or "dark"
+    if _edge_menu_pids():
+        msg = "Edge 3D 已在运行，无需重复切换"
+    else:
+        ok, why = _edge_activate()
+        if not ok:
+            return {"ok": False, "error": why}
+        msg = "已启用 Edge 3D 胖头鱼魔改（v%s），掌机主菜单正在切换到 Edge 3D" % ver
+    m["active"] = {"entry": entry, "name": meta.get("name") or entry, "type": "edge3d", "theme": "edge3d"}
+    m["theme_value"] = ""
+    m["edge3d"] = {"entry": entry, "version": ver, "applied": True}
+    _write_manifest(m)
+    return {"ok": True, "file": entry, "entry": entry, "name": meta.get("name") or entry,
+            "type": "edge3d", "edge3d": True, "edge3d_version": ver, "dest": EDGE_APP,
+            "theme_value": "Edge 3D " + ver, "before": before, "setting_ok": True, "setting_error": "",
+            "reloaded": 1, "message": msg}
+
+
 def _install_zip(zip_path, meta, source="online", activate=True):
-    """解压覆盖安装主题 ZIP 到 THEME_DEST，登记文件；activate=True（在线下载）时写入主题设置并立即刷新主菜单；activate=False（本地导入）只安装登记，不自动切换主题。"""
+    """解压覆盖安装主题 ZIP 到 THEME_DEST，登记文件；activate=True（在线下载）时写入主题设置并立即刷新主菜单；activate=False（本地导入）只安装登记，不自动切换主题。
+    带 edge3d 标记的胖头鱼魔改主题包走 Edge 3D 安装流程（不把负载解压进主题目录）。"""
+    if meta.get("edge3d"):
+        return _install_edge3d_zip(zip_path, meta, source=source, activate=activate)
     m = _load_manifest()
     try:
         with open(SETTINGS_CONF, encoding="utf-8", errors="replace") as f:
@@ -1734,15 +2185,28 @@ def _install_zip(zip_path, meta, source="online", activate=True):
     m["active"] = {"entry": entry, "name": meta.get("name"), "type": meta.get("type"), "theme": theme_value}
     m["theme_value"] = theme_value if ok_set else ""
     _write_manifest(m)
+    was_edge = bool(_edge_menu_pids())
     reloaded = _reload_menu() if ok_set else []
-    res.update({"setting_ok": ok_set, "setting_error": serr, "before": before, "reloaded": len(reloaded)})
+    edge_kept = False
+    if ok_set and was_edge and _wait_stock_menu():
+        time.sleep(0.2)
+        edge_kept = bool(_edge_activate()[0])
+    res.update({"setting_ok": ok_set, "setting_error": serr, "before": before, "reloaded": len(reloaded),
+                "edge3d_kept": edge_kept})
     return res
 
 
 def apply_theme(file):
-    """应用已安装的主题 JSON（或旧式 ZIP 包）：写入 theme 设置并立即刷新主菜单。"""
+    """应用已安装的主题 JSON（或旧式 ZIP 包）：写入 theme 设置并立即刷新主菜单。
+    胖头鱼魔改主题包（入口 JSON 含 edge3d 标记）不写 theme 设置，改为启用 Edge 3D 界面。"""
     _ensure_dirs()
     name = (file or "").strip()
+    if name and not name.lower().endswith(".zip"):
+        _en, _ep = _entry_path(name)
+        if _ep:
+            _ed = _read_theme_json(_ep)
+            if isinstance(_ed, dict) and isinstance(_ed.get("edge3d"), dict):
+                return _apply_edge3d(_en)
     if name.lower().endswith(".zip"):
         p = _lib_path(name)
         if not p:
@@ -1772,11 +2236,16 @@ def apply_theme(file):
     m["active"] = {"entry": n, "name": meta.get("name"), "type": meta.get("type"), "theme": theme_value}
     m["theme_value"] = theme_value if ok_set else ""
     _save_manifest(m)
+    was_edge = bool(_edge_menu_pids())
     reloaded = _reload_menu() if ok_set else []
+    edge_kept = False
+    if ok_set and was_edge and _wait_stock_menu():
+        time.sleep(0.2)
+        edge_kept = bool(_edge_activate()[0])
     return {"ok": True, "file": n, "entry": n, "name": meta.get("name") or n,
             "type": meta.get("type") or "", "dest": THEME_DEST, "count": 0, "written": [],
             "setting_ok": ok_set, "setting_error": serr, "theme_value": theme_value, "before": before,
-            "reloaded": len(reloaded)}
+            "reloaded": len(reloaded), "edge3d_kept": edge_kept}
 
 
 def restore_default():
@@ -1786,13 +2255,24 @@ def restore_default():
     orig = m.get("orig_theme") or "dark"
     if m.get("theme_value") and orig == m.get("theme_value"):
         orig = "dark"
+    edge_stopped = False
+    try:
+        if _edge_menu_pids():
+            _edge_stop()
+            edge_stopped = True
+            _wait_stock_menu()
+    except Exception:
+        pass
     ok_set, before, serr = _set_theme_setting(orig or "dark")
     m["active"] = None
     m["theme_value"] = ""
+    if isinstance(m.get("edge3d"), dict):
+        m["edge3d"]["applied"] = False
     _save_manifest(m)
     reloaded = _reload_menu() if ok_set else []
     return {"ok": True, "removed": 0, "theme": orig or "dark", "setting_ok": ok_set,
-            "setting_error": serr, "reloaded": len(reloaded)}
+            "setting_error": serr, "reloaded": len(reloaded),
+            "edge3d_stopped": edge_stopped}
 
 
 def preview_api(file, rel=""):
@@ -1939,8 +2419,10 @@ input[type=text],input[type=search],select{padding:7px 9px;border:1px solid var(
 .tbadge{font-size:11px;border-radius:999px;padding:1px 7px;border:1px solid var(--line);color:var(--muted);font-weight:400}
 .tbadge.layout{background:#e9f1ff;color:#2456a6;border-color:#c3d6f7}
 .tbadge.color{background:#fff0e6;color:#a65a1f;border-color:#f0d0b5}
+.tbadge.edge3d{background:#f0e6ff;color:#6a3fb5;border-color:#d8c2f5}
 html.dark .tbadge.layout{background:#1b2f47;color:#9ec8f5;border-color:#2d4d70}
 html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
+html.dark .tbadge.edge3d{background:#2e2247;color:#cfb0ff;border-color:#4b3a70}
 .tdesc{font-size:12px;color:var(--muted);margin:4px 0 6px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tacts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .tacts .btn{padding:5px 8px;font-size:12px}
@@ -1972,6 +2454,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <a class="root" href="@@LIB@@">🎮 游戏管理</a>
 <a class="root" href="@@STORE@@">🛒 商店管理</a>
 <span class="libtag">🎨 主题管理</span>
+
 <span class="sp"></span>
 <button id="wk" class="wk" onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button>
 <button id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>
@@ -2038,7 +2521,7 @@ function fmtSize(n){n=Number(n||0);if(!n)return '0 B';var u=['B','KB','MB','GB']
 let _tt=null;
 function toast(msg){var t=document.getElementById('tst');t.textContent=msg;t.classList.add('on');clearTimeout(_tt);_tt=setTimeout(function(){t.classList.remove('on')},4200)}
 function jget(url){return fetch(url,{cache:'no-store'}).then(function(r){return r.json()})}
-function typeText(t){return t==='layout'?'布局':'配色'}
+function typeText(t){return t==='layout'?'布局':(t==='edge3d'?'魔改':'配色')}
 function localByZip(z){for(var i=0;i<LOCAL.length;i++){if(LOCAL[i].file===z)return LOCAL[i]}return null}
 function localForIndex(t){for(var i=0;i<LOCAL.length;i++){var l=LOCAL[i];if((l.entry&&l.entry===t.entry)||l.file===t.zip)return l}return null}
 function renderStats(){
@@ -2226,15 +2709,18 @@ function themeDetail(file){
 document.addEventListener('keydown',function(e){if(e.key==='Escape'||e.key==='Esc')closeThemeDetail()});
 function applyTheme(file){
  if(BUSY[file])return;
- if(!window.confirm('应用主题「'+file+'」？\n\n将把当前主题切换为它（写入 theme 设置）并立即刷新掌机主菜单。'))return;
+ var lt=null;for(var i=0;i<(LOCAL||[]).length;i++){if(LOCAL[i].file===file){lt=LOCAL[i];break}}
+ var isEdge=!!(lt&&lt.type==='edge3d');
+ if(!window.confirm(isEdge?('启用胖头鱼魔改主题包「'+file+'」？\n\n将把掌机主菜单切换到 Edge 3D 界面并立即重载（点「恢复默认主题」或重启掌机回原版）。'):('应用主题「'+file+'」？\n\n将把当前主题切换为它（写入 theme 设置）并立即刷新掌机主菜单。')))return;
  BUSY[file]='apply';renderLocal();renderOnline();
  jget('/api/themes/apply?file='+encodeURIComponent(file)).then(function(r){
   delete BUSY[file];
   if(!r.ok){toast(r.error||'应用失败');renderLocal();renderOnline();return}
   applyResult(r);
+  if(r.edge3d){toast(r.message||('已启用胖头鱼魔改主题包：'+(r.name||r.file)));return}
   var msg='已应用：'+r.name+'（theme = '+(r.theme_value||'')+'）';
   if(!r.setting_ok)toast(msg+'；但写入主题设置失败：'+r.setting_error);
-  else if(r.reloaded)toast(msg+'；掌机主菜单已立即刷新主题');
+  else if(r.reloaded)toast(msg+'；掌机主菜单已立即刷新主题'+(r.edge3d_kept?'（Edge 3D 已保持启用）':''));
   else toast(msg+'；掌机主菜单下次启动生效');
  }).catch(function(e){delete BUSY[file];renderLocal();renderOnline();toast('应用失败：'+e)});
 }
@@ -2292,7 +2778,7 @@ function impOpenPicker(groups){
   var cb=document.createElement('input');cb.type='checkbox';cb.checked=!it.installed;cb.setAttribute('data-idx',String(idx));cb.style.cssText='margin-top:2px;width:16px;height:16px;flex:0 0 auto;accent-color:#3a7bd5';cb.onchange=impPickRefresh;
   row.appendChild(cb);
   var tx=document.createElement('div');tx.style.cssText='min-width:0;flex:1';
-  var badge=it.type?' <span class="tbadge '+esc(it.type)+'">'+(it.type==='layout'?'布局':'配色')+'</span>':'';
+  var badge=it.type?' <span class="tbadge '+esc(it.type)+'">'+typeText(it.type)+'</span>':'';
   var inst=it.installed?' <span class="chip def">已安装·重新导入将覆盖</span>':'';
   var parts=[fmtSize(it.size)];
   if(it.rel){var dir=it.rel.split('/').slice(0,-1).join(' / ');if(dir)parts.push(dir)}
@@ -2363,6 +2849,7 @@ function importFiles(inp){
   }
   if(good.length===1&&singles.length===1&&!errs.length){
    var r=singles[0];
+   if(r.edge3d){toast('已导入胖头鱼魔改主题包：'+(r.name||r.file)+(r.edge3d_version?('（Edge 3D '+r.edge3d_version+'）'):'')+'；已安装到 '+r.dest+'，未自动启用，请到本地主题列表点「应用主题」');return}
    var msg='已导入并安装：'+(r.name||r.file)+'（解压 '+(r.count||0)+' 个文件到 '+r.dest+'）；未自动切换主题，可在本地主题列表点「应用主题」';
    toast(msg);return;
   }
@@ -2564,5 +3051,6 @@ def render_themes(root_key=None, roots=None):
             .replace("@@HOME@@", "/?root=" + q)
             .replace("@@LIB@@", "/library?root=" + q)
             .replace("@@STORE@@", "/store?root=" + q)
+            .replace("@@MEDIA@@", "/media?root=" + q)
             .replace("@@AWJS@@", AW_JS)
             .replace("@@AWINIT@@", AW_INIT))
