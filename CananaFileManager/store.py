@@ -284,9 +284,12 @@ def _fetch_cn_catalog(timeout=8):
     返回 (ok, source, error)。优先 gh-proxy / jsDelivr（掌机实测 0.5~2s），
     直连 raw 放最后兜底；两个文件互相独立，中文缺失不影响原始目录使用。
     """
+    nonce = str(int(time.time()))
+
     def get_one(url):
         for mk in CN_MIRRORS:
             u = mk(url)
+            u += ("&" if "?" in u else "?") + "cb=" + nonce
             b = _fetch(u, timeout=timeout, limit=8 << 20)
             if b:
                 try:
@@ -372,8 +375,9 @@ def _fetch_release_cache(timeout=10, force=True):
         have = os.path.isfile(fn) and os.path.getsize(fn) > 64
         if have and not force:
             return True
+        nonce = int(time.time())
         urls = [
-            "https://gh-proxy.com/https://api.github.com/repos/%s/releases?per_page=100" % repo,
+            "https://gh-proxy.com/https://api.github.com/repos/%s/releases?per_page=100&cb=%d" % (repo, nonce),
             "https://api.github.com/repos/%s/releases?per_page=100" % repo,
         ]
         for u in urls:
@@ -429,7 +433,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.12"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.13"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
