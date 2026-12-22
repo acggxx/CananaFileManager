@@ -55,7 +55,7 @@ MANIFEST = os.path.join(LEGACY_LIB_DIR, "applied.json")
 SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.19"
+UA = "CananaFileManager/1.0.20"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
@@ -119,11 +119,12 @@ def _read_theme_json(path):
     return None
 
 
-def _theme_meta_from_json(path, entry=""):
-    """读取 /data/banana/themes 根目录的主题 JSON：返回与 _theme_meta_from_zip 类似的元数据。"""
+def _theme_meta_from_json(path, entry="", d=None):
+    """读取 /data/banana/themes 根目录的主题 JSON：返回与 _theme_meta_from_zip 类似的元数据。
+    可选传入已解析的 d（批量列表时避免重复读同一文件）。"""
     info = {"ok": False, "entry": entry or os.path.basename(path), "id": "", "name": "", "author": "",
             "description": "", "type": "", "base": "", "accent": "", "version": "", "size": 0, "mtime": 0, "error": ""}
-    d = _read_theme_json(path)
+    d = _read_theme_json(path) if d is None else d
     if d is None:
         info["error"] = "不是有效的 BananaOS 主题 JSON（缺少 name / colors / screens）"
         return info
@@ -162,18 +163,27 @@ def _rel_inside(rel, base=None):
         return ""
 
 
-def _pick_fs_preview(entry, which="top"):
-    """在已解压的主题文件里挑预览图，返回相对 /data/banana/themes 的路径（没有返回空串）。
-    which="top" 取卡片主预览（上屏优先）；which="bottom" 取主题 JSON 的 preview_bottom / 下屏截图，找不到不兜底。"""
-    d = _read_theme_json(os.path.join(LIB_DIR, entry)) or {}
-    files = []
-    m = _load_manifest()
+def _norm_rel(rel):
+    """轻量相对路径规范化（不做 realpath，批量扫描时用）：去掉空段与 ./，拒绝 ..；非法返回空串。"""
+    rel = str(rel or "").replace("\\", "/").strip().lstrip("./").lstrip("/")
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    if not parts or any(p == ".." for p in parts):
+        return ""
+    return "/".join(parts)
+
+
+def _preview_candidates(entry, m=None):
+    """主题可作预览的图片相对路径列表（优先 manifest 登记的文件；没有记录时按同名前缀兜底扫描）。"""
+    out = []
+    if m is None:
+        m = _load_manifest()
     rec = (m.get("installed") or {}).get(entry) or {}
     for f in (rec.get("files") or []):
-        r = _rel_inside(f)
-        if r and r.lower().endswith(_PREVIEW_EXT) and r not in files:
-            files.append(r)
-    if not files:
+        r = _norm_rel(f)
+        if (r and r.lower().endswith(_PREVIEW_EXT) and r not in out
+                and os.path.isfile(os.path.join(LIB_DIR, *r.split("/")))):
+            out.append(r)
+    if not out:
         # 没有安装记录（手动放进主题目录的文件）：只收与本主题同名的顶层目录 / 同前缀文件名的图片，避免串到别的主题
         stem = entry[:-5].lower() if entry.lower().endswith(".json") else entry.lower()
         try:
@@ -190,12 +200,22 @@ def _pick_fs_preview(entry, which="top"):
                         continue
                     if relroot == "." and not n.lower().startswith(stem):
                         continue
-                    r = os.path.relpath(os.path.join(root, n), LIB_DIR).replace("\\", "/")
-                    r = _rel_inside(r)
-                    if r and r not in files:
-                        files.append(r)
+                    r = _norm_rel(os.path.relpath(os.path.join(root, n), LIB_DIR))
+                    if r and r not in out and os.path.isfile(os.path.join(LIB_DIR, *r.split("/"))):
+                        out.append(r)
         except OSError:
             pass
+    return out
+
+
+def _pick_fs_preview(entry, which="top", d=None, m=None, files=None):
+    """在已解压的主题文件里挑预览图，返回相对 /data/banana/themes 的路径（没有返回空串）。
+    which="top" 取卡片主预览（上屏优先）；which="bottom" 取主题 JSON 的 preview_bottom / 下屏截图，找不到不兜底。
+    可选参数 d（已解析的主题 JSON）、m（已读取的 manifest）、files（_preview_candidates 结果）供批量列表复用。"""
+    if d is None:
+        d = _read_theme_json(os.path.join(LIB_DIR, entry)) or {}
+    if files is None:
+        files = _preview_candidates(entry, m)
     if not files:
         return ""
 
@@ -580,6 +600,11 @@ def _strip_comments(txt):
 
 
 def _json_relaxed(txt):
+    # 先按标准 JSON 解析：主题 JSON 绝大多数没有注释，省掉逐字符扫描（360KB 文件在掌机上可省 ~0.3s）
+    try:
+        return json.loads(txt)
+    except Exception:
+        pass
     try:
         return json.loads(_strip_comments(txt))
     except Exception:
@@ -935,10 +960,55 @@ def _save_manifest(m):
     os.replace(tmp, MANIFEST)
 
 
+_LOCAL_LOCK = threading.Lock()
+_LOCAL_CACHE = {"key": None, "data": None}
+
+
+def _list_theme_names():
+    try:
+        return sorted([n for n in os.listdir(LIB_DIR)
+                       if n.lower().endswith(".json") and not n.startswith(".")
+                       and os.path.isfile(os.path.join(LIB_DIR, n))], key=lambda x: x.lower())
+    except OSError:
+        return []
+
+
+def _local_sig(names):
+    """主题库签名：主题 JSON 的文件名 + mtime_ns + size、manifest、在线索引缓存、主题目录本身的 stat。
+    任一主题增删改 / 安装 / 应用切换都会让签名变化，本地列表缓存随之失效。"""
+    sig = [LIB_DIR, tuple(names)]
+    for path in (MANIFEST, INDEX_CACHE):
+        try:
+            st = os.stat(path)
+            sig.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((0, 0))
+    for n in names:
+        try:
+            st = os.stat(os.path.join(LIB_DIR, n))
+            sig.append((n, st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((n, 0, 0))
+    return tuple(sig)
+
+
 def _local_list():
-    """本地主题库：只读取 /data/banana/themes 根目录的主题 JSON（每个 JSON 就是一套已安装主题）。"""
+    """本地主题库：只读取 /data/banana/themes 根目录的主题 JSON（每个 JSON 就是一套已安装主题）。
+    结果按主题库签名缓存，主题文件 / manifest / 索引缓存没变时直接返回，不重复解析大 JSON 和逐个探测文件。"""
     _ensure_dirs()
     _cleanup_stale_parts()
+    with _LOCAL_LOCK:
+        names = _list_theme_names()
+        sig = _local_sig(names)
+        if _LOCAL_CACHE.get("key") == sig and _LOCAL_CACHE.get("data") is not None:
+            return _LOCAL_CACHE["data"]
+        data = _local_build(names)
+        _LOCAL_CACHE["key"] = sig
+        _LOCAL_CACHE["data"] = data
+        return data
+
+
+def _local_build(names):
     m = _load_manifest()
     active = m.get("active") or {}
     installed = m.get("installed") or {}
@@ -961,15 +1031,12 @@ def _local_list():
     except Exception:
         pass
     out = []
-    try:
-        names = sorted([n for n in os.listdir(LIB_DIR)
-                        if n.lower().endswith(".json") and not n.startswith(".") and os.path.isfile(os.path.join(LIB_DIR, n))],
-                       key=lambda x: x.lower())
-    except OSError:
-        names = []
     for n in names:
         p = os.path.join(LIB_DIR, n)
-        meta = _theme_meta_from_json(p, n)
+        d = _read_theme_json(p)
+        if d is None:
+            continue
+        meta = _theme_meta_from_json(p, n, d=d)
         if not meta.get("ok"):
             continue
         it = dict(meta)
@@ -1002,11 +1069,13 @@ def _local_list():
         it["removable"] = not it["default"]
         it["source"] = str(rec.get("source") or "")
         it["preview_online"] = ix["ptop"] if ix else ""
-        pe = _pick_fs_preview(n)
+        # 上 / 下屏预览共用同一份解析结果、manifest 与候选图片清单，避免每个主题重复读 JSON / 扫目录
+        pf = _preview_candidates(n, m)
+        pe = _pick_fs_preview(n, "top", d=d, m=m, files=pf)
         it["preview_path"] = pe
         it["preview_local"] = ("/api/themes/preview?file=%s&p=%s&v=%d" % (
             urllib.parse.quote(n), urllib.parse.quote(pe), it["mtime"])) if pe else ""
-        pbe = _pick_fs_preview(n, "bottom")
+        pbe = _pick_fs_preview(n, "bottom", d=d, m=m, files=pf)
         it["preview_bottom_path"] = pbe
         it["preview_bottom_local"] = ("/api/themes/preview?file=%s&p=%s&v=%d" % (
             urllib.parse.quote(n), urllib.parse.quote(pbe), it["mtime"])) if pbe else ""
