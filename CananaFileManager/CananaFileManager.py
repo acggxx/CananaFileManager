@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.14）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.15）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -1966,7 +1966,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
 }
 </style></head><body>
 <header><h1>🍌 香蕉全能管理器</h1><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><span class="sp"></span><button id="wk" class="wk"
- onclick="awakeToggle()" title="掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉">☕ 防休眠：关</button><button
+ onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
 @@SHARE@@
@@ -2429,74 +2429,171 @@ function themeToggle(){
  renderTheme();touchAct();
  st(d?'已换成深色主题':'已换成浅色主题')}
 
-/* ---------- 防休眠：掌机端保持唤醒（合盖不断连）+ 这台设备 Wake Lock；10 分钟没有上传 / 文件操作自动关 ---------- */
-const AWKEY='bfm_awake',AW_IDLE=10*60*1000;
-let AW={on:false,lock:null,host:false,last:0};
+/* ---------- 防休眠：掌机端与网页端共享开关 + 倒计时选项（10 / 20 / 30 分钟 / 不限时） ---------- */
+const AWKEY='bfm_awake',AWLKEY='bfm_awake_limit';
+const AW_OPTS=[[600,'10 分钟'],[1200,'20 分钟'],[1800,'30 分钟'],[0,'不限时']];
+let AW={on:false,lock:null,host:false,limit:600,until:0,remaining:0,by:'',reason:'',syncAt:0,touchSent:0,why:'',synced:false};
+let AW_TIMER=null;
+function awMsg(t){try{if(typeof st==='function')st(t);else if(typeof toast==='function')toast(t)}catch(e){}}
+function awLabel(lim){for(let i=0;i<AW_OPTS.length;i++)if(AW_OPTS[i][0]===lim)return AW_OPTS[i][1];return '10 分钟'}
+function awLeft(){
+ if(!AW.on)return 0;
+ if(AW.limit===0)return -1;
+ let sec=AW.remaining-Math.floor((Date.now()-AW.syncAt)/1000);
+ return sec>0?sec:0;
+}
+function awmmss(sec){sec=Math.max(0,sec|0);let m=Math.floor(sec/60),s=sec%60;return (m<10?'0':'')+m+':'+(s<10?'0':'')+s}
+function awTitle(){
+ let base='掌机与网页联动的防休眠：';
+ if(!AW.on)return base+'点击选择倒计时开启（10 / 20 / 30 分钟 / 不限时）';
+ let s=base+'已开启（'+awLabel()+'）';
+ if(AW.limit>0)s+='，剩余 '+awmmss(awLeft())+'；无操作或传输自动关闭';
+ else s+='，不限时（需要手动关闭）';
+ if(!AW.lock&&AW.why==='noapi')s+='；当前 http 明文地址浏览器不允许阻止本机息屏（换 https 可生效）';
+ else if(!AW.lock&&AW.why==='denied')s+='；浏览器拒绝了本机 Wake Lock';
+ return s;
+}
 function renderAwake(){
  let b=document.getElementById('wk');if(!b)return;
- b.textContent=AW.on?(AW.lock?'☕ 防休眠：开':(AW.host?'☕ 防休眠：开（掌机）':'☕ 防休眠：开（受限）')):'☕ 防休眠：关';
+ let txt='☕ 防休眠：关';
+ if(AW.on){
+  txt='☕ 防休眠 '+(AW.limit===0?'不限时':awmmss(awLeft()));
+  if(!AW.lock&&!AW.host)txt+='（受限）';
+ }
+ b.textContent=txt;
  b.classList.remove('on');b.classList.remove('onwarn');
  if(AW.on)b.classList.add((AW.lock||AW.host)?'on':'onwarn');
- b.title=!AW.on
-  ?'掌机合盖不断连，并阻止这台设备（电脑 / 手机）空闲休眠、锁屏；10 分钟没有上传或文件操作会自动关掉'
-  :(AW.host&&AW.lock?'掌机合盖不断连，这台设备也不会空闲休眠 / 锁屏；10 分钟没有上传或文件操作会自动关掉'
-   :AW.host?'掌机已保持唤醒（合盖不断连）；这个 http 地址浏览器不允许阻止这台设备自身休眠，换 https://192.168.x.x:8444/ 打开可同时生效；10 分钟没有上传或文件操作会自动关掉'
-   :AW.lock?'正在阻止这台设备休眠；10 分钟没有上传或文件操作会自动关掉'
-   :'开关是开的，但还没能保持唤醒：换 https://192.168.x.x:8444/ 打开，或确认掌机服务支持主机端防休眠');
+ b.title=awTitle();
 }
-function touchAct(){AW.last=Date.now()}
-function awakeHost(on){
- fetch('/api/awake?on='+(on?1:0),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
-  if(on&&!AW.on)return;
-  AW.host=!!(j&&j.ok&&j.host);renderAwake();
- }).catch(function(){if(!on){AW.host=false;renderAwake()}});
-}
-function awakeHold(){
- if(!AW.on)return;
- awakeHost(true);
- if(!(navigator.wakeLock&&navigator.wakeLock.request)){
-  /* http 明文地址不是安全上下文，浏览器直接不给这个 API：掌机端仍然防休眠，这台设备如实标受限 */
-  AW.lock=null;AW.why='noapi';renderAwake();
-  st('防休眠已打开：掌机会保持唤醒，合盖也不断连（这个 http 地址浏览器不允许阻止这台设备自身休眠，换 https 可同时生效）');
-  return;
+function awApply(j){
+ if(!j||!j.ok)return;
+ let first=!AW.synced;
+ let was=AW.on,waslim=AW.limit;
+ AW.synced=true;
+ AW.on=!!j.on;AW.host=!!j.host;
+ let lim=j.limit;
+ if(AW_OPTS.some(function(x){return x[0]===lim}))AW.limit=lim;
+ AW.until=j.until||0;AW.remaining=(j.remaining===undefined?0:j.remaining);AW.by=j.by||'';AW.reason=j.reason||'';
+ AW.syncAt=Date.now();
+ renderAwake();
+ if(first){if(AW.on)awHoldLock();return}
+ if(was&&!AW.on){
+  try{if(AW.lock){AW.lock.release();AW.lock=null}}catch(e){}
+  let why;
+  if(AW.reason==='idle')why='倒计时结束（'+awLabel(waslim)+'）';
+  else if(AW.by==='menu')why='掌机端关闭';
+  else if(AW.by==='web')why='网页端关闭';
+  else why='已关闭';
+  awMsg('防休眠已关闭（'+why+'）');
+ } else if(!was&&AW.on){
+  awHoldLock();
+  awMsg('防休眠已开启（已与掌机联动，'+awLabel()+'）');
+ } else if(was&&AW.on&&waslim!==AW.limit){
+  awMsg('防休眠倒计时改为 '+awLabel());
  }
+}
+function awPoll(){
+ if(document.hidden)return;
+ fetch('/api/awake',{cache:'no-store'}).then(function(r){return r.json()}).then(awApply).catch(function(){});
+}
+function awHoldLock(){
+ if(!AW.on)return;
+ if(!(navigator.wakeLock&&navigator.wakeLock.request)){
+  AW.lock=null;AW.why='noapi';renderAwake();return;
+ }
+ if(AW.lock)return;
  navigator.wakeLock.request('screen').then(function(l){
   AW.lock=l;AW.why='';renderAwake();
-  st('防休眠已打开：掌机合盖不断连，这台设备也不会空闲休眠 / 锁屏（10 分钟没有上传或文件操作会自动关）');
   l.addEventListener('release',function(){
    AW.lock=null;renderAwake();
-   /* 切走标签页时浏览器会自己释放，回来要重新申请 */
-   if(AW.on&&document.visibilityState==='visible')setTimeout(awakeHold,600)});
+   if(AW.on&&document.visibilityState==='visible')setTimeout(awHoldLock,600);
+  });
  }).catch(function(e){
   AW.lock=null;AW.why='denied';renderAwake();
-  st('浏览器拒绝了这台设备的 Wake Lock：'+((e&&e.message)||e)+'（掌机端防休眠不受影响）');
  });
- renderAwake();
+}
+function touchAct(){
+ if(!AW.on||AW.limit===0)return;
+ let now=Date.now();
+ if(now-AW.touchSent<5000){
+  if(AW.touchTimer)return;
+  AW.touchTimer=setTimeout(function(){AW.touchTimer=null;if(AW.on&&AW.limit>0)touchAct()},5200-(now-AW.touchSent)+10);
+  return;
+ }
+ AW.touchTimer=null;AW.touchSent=now;
+ AW.remaining=AW.limit;AW.syncAt=now;
+ fetch('/api/awake?on=1&limit='+encodeURIComponent(AW.limit)+'&touch=1',{cache:'no-store'}).then(function(r){return r.json()}).then(awApply).catch(function(){});
+}
+function awCloseChoose(){
+ let d=document.getElementById('awChoose');if(d&&d.parentNode)d.parentNode.removeChild(d);
+}
+function awChooser(){
+ awCloseChoose();
+ let dark=document.documentElement.classList.contains('dark');
+ let d=document.createElement('div');d.id='awChoose';
+ d.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+ let box=document.createElement('div');
+ box.style.cssText='background:'+(dark?'#1a212a':'#fff')+';color:'+(dark?'#e6edf5':'#222')+';border:1px solid '+(dark?'#33404e':'#e2e8ef')+';border-radius:14px;padding:16px 18px;max-width:340px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.4);font:14px -apple-system,system-ui,"Segoe UI",sans-serif';
+ let h=document.createElement('div');h.textContent='☕ 防休眠倒计时';h.style.cssText='font-weight:700;font-size:15px;margin-bottom:6px';box.appendChild(h);
+ let tip=document.createElement('div');tip.textContent=AW.on?'当前已开启，可改倒计时或关闭（与掌机端联动）：':'选择自动关闭的倒计时（开启后与掌机端联动）：';tip.style.cssText='font-size:12.5px;opacity:.75;margin-bottom:10px';box.appendChild(tip);
+ let row=document.createElement('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+ AW_OPTS.forEach(function(o){
+  let b=document.createElement('button');b.type='button';b.textContent=o[1];
+  let sel=(AW.on&&o[0]===AW.limit);
+  b.style.cssText='flex:1 1 45%;min-height:44px;border-radius:9px;border:1px solid '+(sel?'#3a7bd5':(dark?'#33404e':'#cfd8e3'))+';background:'+(sel?'#3a7bd5':(dark?'#232c37':'#f4f7fb'))+';color:'+(sel?'#fff':'inherit')+';font-size:14px;cursor:pointer';
+  b.onclick=function(){awCloseChoose();awakeStart(o[0]);};
+  row.appendChild(b);
+ });
+ box.appendChild(row);
+ let foot=document.createElement('div');foot.style.cssText='display:flex;justify-content:flex-end;gap:8px;margin-top:12px';
+ if(AW.on){
+  let off=document.createElement('button');off.type='button';off.textContent='关闭防休眠';
+  off.style.cssText='min-height:38px;padding:0 14px;border-radius:9px;border:1px solid '+(dark?'#7a3a45':'#e2a3ad')+';background:'+(dark?'#3a2026':'#fdeff1')+';color:'+(dark?'#ffb3bf':'#b3243a')+';cursor:pointer';
+  off.onclick=function(){awCloseChoose();awakeOff('手动关闭');};
+  foot.appendChild(off);
+ }
+ let c=document.createElement('button');c.type='button';c.textContent='取消';
+ c.style.cssText='min-height:38px;padding:0 16px;border-radius:9px;border:1px solid '+(dark?'#33404e':'#cfd8e3')+';background:transparent;color:inherit;cursor:pointer';
+ c.onclick=awCloseChoose;foot.appendChild(c);box.appendChild(foot);
+ d.appendChild(box);
+ d.addEventListener('click',function(e){if(e.target===d)awCloseChoose()});
+ document.body.appendChild(d);
+}
+function awakeStart(limit){
+ if(!AW_OPTS.some(function(x){return x[0]===limit}))limit=600;
+ AW.limit=limit;AW.on=true;AW.by='web';AW.reason='';AW.synced=true;
+ AW.remaining=(limit===0?-1:limit);AW.syncAt=Date.now();
+ try{localStorage.setItem(AWKEY,'1');localStorage.setItem(AWLKEY,String(limit))}catch(e){}
+ renderAwake();awHoldLock();
+ fetch('/api/awake?on=1&limit='+encodeURIComponent(limit)+'&touch=1',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  awApply(j);
+  awMsg('防休眠已开启：'+awLabel(limit)+(limit===0?'（不限时，需手动关闭）':'（无操作或传输自动关闭，与掌机联动）'));
+ }).catch(function(){awMsg('防休眠已开启，但同步掌机失败，请检查连接')});
 }
 function awakeOff(why){
  let was=AW.on;
- AW.on=false;AW.why='';AW.host=false;
+ AW.on=false;AW.host=false;AW.remaining=0;AW.by='web';
  try{if(AW.lock){AW.lock.release();AW.lock=null}}catch(e){}
  try{localStorage.setItem(AWKEY,'0')}catch(e){}
- fetch('/api/awake?on=0',{cache:'no-store'}).catch(function(){});
+ fetch('/api/awake?on=0',{cache:'no-store'}).then(function(r){return r.json()}).then(awApply).catch(function(){});
  renderAwake();
- if(was&&why)st('防休眠已关闭（'+why+'）');
+ if(was&&why)awMsg('防休眠已关闭（'+why+'）');
 }
-function awakeToggle(){
- if(AW.on){awakeOff('手动关闭');return}
- AW.on=true;AW.last=Date.now();
- try{localStorage.setItem(AWKEY,'1')}catch(e){}
- awakeHold();
+function awakeToggle(){awChooser()}
+function awInit(){
+ try{let s=parseInt(localStorage.getItem(AWLKEY)||'600',10);if(AW_OPTS.some(function(x){return x[0]===s}))AW.limit=s}catch(e){}
+ renderAwake();
+ awPoll();
+ if(AW_TIMER)clearInterval(AW_TIMER);
+ AW_TIMER=setInterval(function(){if(document.visibilityState==='visible')awPoll()},3000);
+ setInterval(renderAwake,500);
+ document.addEventListener('click',function(){touchAct()},true);
+ document.addEventListener('keydown',function(){touchAct()},true);
+ document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible'){awPoll();if(AW.on)awHoldLock()}
+ });
 }
-setInterval(function(){
- if(!AW.on)return;
- if(Date.now()-AW.last>AW_IDLE){awakeOff('10 分钟没有上传或文件操作');return}
- awakeHost(true);
-},20000);
-document.addEventListener('click',function(){touchAct()},true);
-document.addEventListener('keydown',function(){touchAct()},true);
-document.addEventListener('visibilitychange',function(){
- if(document.visibilityState==='visible'&&AW.on){awakeHost(true);if(!AW.lock)awakeHold()}});
+
 
 /* ---------- 断点续传：下次打开把没传完的任务全列出来 ---------- */
 const PKEY='bfm_tasks';
@@ -3326,9 +3423,7 @@ function walkEntry(en,base){
 /* 每次打开页面：先恢复剪贴板、主题和防休眠开关，再看一眼有没有没传完的任务 */
 CLIP=clipLoad();renderPaste();
 renderTheme();
-AW.last=Date.now();
-if(localStorage.getItem(AWKEY)==='1'){AW.on=true;awakeHold()}
-renderAwake();
+awInit();
 rsMaybe();
 opAttach();
 </script></body></html>"""
@@ -4084,11 +4179,27 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("</body></html>", backup_ui_html() + "</body></html>"))
 
 
-# ---------- 网页「☕ 防休眠」的主机端保持（掌机合盖不断连） ----------
+# ---------- 防休眠：掌机菜单与网页端共享同一开关状态（awake.py，/run/banana/awake-holds/awake.json） ----------
+# 倒计时选项：10 / 20 / 30 分钟 / 不限时（0）；状态由两端共享，任意一端开关或改倒计时都会联动另一端。
 _AW_WEB_LOCK = threading.Lock()
-_AW_WEB = {"on": False, "until": 0.0}
-_AW_WEB_TTL = 240.0          # 浏览器 20 秒心跳续期；页面被直接杀掉时最多再保持 4 分钟
 _AW_WEB_WATCH = {"started": False}
+_AW_LIMITS = (600, 1200, 1800, 0)
+
+
+def _awake_view(st=None, host=None):
+    if st is None:
+        if _awake is not None:
+            st = _awake.get_state()
+        else:
+            st = {"on": False, "limit": 600, "until": 0.0, "remaining": 0, "by": "", "reason": ""}
+    lim = st.get("limit")
+    if lim not in _AW_LIMITS:
+        lim = 600
+    if host is None:
+        host = bool(_awake is not None and st.get("on"))
+    return {"ok": True, "on": bool(st.get("on")), "limit": lim, "until": st.get("until") or 0.0,
+            "remaining": st.get("remaining", 0), "by": st.get("by") or "",
+            "reason": st.get("reason") or "", "host": bool(host), "choices": list(_AW_LIMITS)}
 
 
 def _awake_watch_start():
@@ -4102,18 +4213,21 @@ def _awake_watch_start():
     def loop():
         last_reap = 0.0
         while True:
-            time.sleep(3.0)
-            now = time.time()
-            expired = False
-            with _AW_WEB_LOCK:
-                if _AW_WEB["on"] and now >= _AW_WEB["until"]:
-                    _AW_WEB["on"] = False
-                    _AW_WEB["until"] = 0.0
-                    expired = True
+            time.sleep(1.0)
             try:
-                if expired:
+                st = _awake.get_state()      # 到点会自动关并清掉持有标记
+                if st.get("on"):
+                    if st.get("limit", 0) > 0:
+                        try:                 # 正在传输也算有操作，持续续期
+                            if hud_status().get("state") == "run":
+                                st = _awake.touch("web")
+                        except Exception:
+                            pass
+                    _awake.acquire("web")
+                else:
                     _awake.release("web")
-                if now - last_reap >= 6.0:
+                now = time.time()
+                if now - last_reap >= 5.0:
                     last_reap = now
                     _awake.reap()
             except Exception:
@@ -4122,35 +4236,46 @@ def _awake_watch_start():
     threading.Thread(target=loop, name="awake-watch", daemon=True).start()
 
 
-def _awake_web_set(on):
-    """网页防休眠开关：on=True 打开 / 心跳续期，on=False 释放。返回主机端是否已保持。"""
+def _awake_web_set(on, limit=None, touch=False):
+    """网页端开关 / 改倒计时 / 续期：返回共享状态 + 主机端是否已保持。"""
     if _awake is None:
-        return False
-    now = time.time()
-    with _AW_WEB_LOCK:
-        if on:
-            _AW_WEB["on"] = True
-            _AW_WEB["until"] = now + _AW_WEB_TTL
-        else:
-            _AW_WEB["on"] = False
-            _AW_WEB["until"] = 0.0
+        return {"ok": True, "on": bool(on), "limit": 600 if limit is None else limit,
+                "until": 0.0, "remaining": 0, "by": "web", "reason": "", "host": False, "choices": list(_AW_LIMITS)}
     try:
         if on:
-            if _awake.acquire("web"):
-                _awake_watch_start()
-                return True
-        else:
-            _awake.release("web")
+            st = _awake.get_state()
+            if not st.get("on") or (limit is not None and limit != st.get("limit")):
+                st = _awake.set_state(True, limit=limit if limit is not None else st.get("limit"), by="web")
+            elif touch:
+                st = _awake.touch("web")
+            host = _awake.acquire("web")
+            _awake_watch_start()
+            return _awake_view(st, host)
+        st = _awake.set_state(False, by="web", reason="off")
+        _awake.release("web")
+        return _awake_view(st, False)
     except Exception:
         traceback.print_exc()
-    with _AW_WEB_LOCK:
-        _AW_WEB["on"] = False
-        _AW_WEB["until"] = 0.0
-    return False
+        return _awake_view()
+
+
+def _awake_status():
+    """只查询当前共享状态（不重置倒计时）；状态为开时确保主机端持有。"""
+    if _awake is None:
+        return _awake_view()
+    try:
+        st = _awake.get_state()
+        host = False
+        if st.get("on"):
+            host = _awake.acquire("web")
+            _awake_watch_start()
+        return _awake_view(st, host)
+    except Exception:
+        return _awake_view()
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.14"
+    server_version = "CananaFileManager/1.0.15"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4620,12 +4745,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         root_key = (q.get("root") or ["card1"])[0]
         rel = (q.get("p") or [""])[0]
 
-        # ---------- 网页「☕ 防休眠」：让掌机保持唤醒（合盖不断连） ----------
+        # ---------- 防休眠共享开关：掌机菜单与网页端联动（10/20/30 分钟 / 不限时） ----------
         if u.path == "/api/awake":
-            want = (q.get("on") or ["1"])[0].strip().lower()
+            wants = q.get("on")
+            if not wants:                      # 仅查询当前状态（网页轮询同步用）
+                return self._json(_awake_status())
+            want = str(wants[0]).strip().lower()
             on = want not in ("0", "false", "off", "no", "")
-            host = _awake_web_set(on)
-            return self._json({"ok": True, "on": bool(on), "host": bool(host)})
+            lim = None
+            lv = (q.get("limit") or [None])[0]
+            if lv is not None:
+                try:
+                    lim = int(lv)
+                    if lim not in _AW_LIMITS:
+                        lim = None
+                except (TypeError, ValueError):
+                    lim = None
+            touch = str((q.get("touch") or ["0"])[0]).strip().lower() in ("1", "true", "yes", "on")
+            return self._json(_awake_web_set(on, lim, touch))
 
         # ---------- 主题管理：页面 + 接口（BananaThemes 主题库） ----------
         if u.path in ("/themes", "/themes/"):
@@ -5204,7 +5341,11 @@ def serve_forever_once():
     global HTTPS_ON
     if _awake is not None:
         try:
-            _awake_web_set(False)
+            st = _awake.get_state()
+            if st.get("on"):
+                _awake.acquire("web")
+            else:
+                _awake.release("web")
             _awake_watch_start()
         except Exception:
             traceback.print_exc()

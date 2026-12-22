@@ -10,7 +10,8 @@ RG DS / RG DS Plus（双屏）：自动从 KMS 读面板分辨率（640×480 或
   下屏 = 触摸 HUD：空闲显示时钟，有传输时显示实时进度（文件名、百分比、速度、
          剩余时间），触摸「继续传输 / 取消传输」直接控制浏览器里的上传；暂停时
          可触摸「继续传输」从断点接着传。
-防休眠（主机端）：跟网页版一致，开启时弹窗提醒，10 分钟没有操作或传输自动关闭。
+防休眠（主机端）：跟网页端共用开关状态并联动；开启时弹窗可选倒计时 10 / 20 / 30 分钟或 不限时，
+无操作或传输时续期、到点自动关闭（不限时需手动关闭）。
 CFM_SINGLE_SCREEN=1 可强制单屏，CFM_FORCE_DUAL=0 也可强制单屏（调试用）。
 
 纯中文分支：界面固定中文，文案统一走 T()。
@@ -61,8 +62,9 @@ os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
 os.environ.setdefault("SDL_KMSDRM_REQUIRE_DRM_MASTER", "0")
 os.environ.setdefault("PYSDL2_DLL_PATH", "/usr/lib")
 
-# 防休眠：跟网页版一致，10 分钟没有操作 / 传输就自动关闭
-AW_IDLE = 10 * 60
+# 防休眠倒计时选项（与网页端共享开关）：10 / 20 / 30 分钟、不限时（0）
+AW_LIMITS = ((600, "10 分钟"), (1200, "20 分钟"), (1800, "30 分钟"), (0, "不限时"))
+AW_DEFAULT = 600
 NOSLEEP_FILE = "/run/banana/transfer.pid"
 def _env_port(name, default):
     try:
@@ -76,7 +78,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.14"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.0.15"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
@@ -609,8 +611,21 @@ def main():
 
     # ---- 状态（main 内闭包共享） ----
     state_on = running()
-    awake_on = nosleep_on()
-    awake_last = time.time()
+    _st0 = None
+    if _awake is not None:
+        try:
+            _st0 = _awake.get_state()
+        except Exception:
+            _st0 = None
+    if isinstance(_st0, dict):
+        awake_on = bool(_st0.get("on"))
+        awake_limit = _st0.get("limit") if _st0.get("limit") in (600, 1200, 1800, 0) else AW_DEFAULT
+        awake_until = float(_st0.get("until") or 0.0) if awake_on else 0.0
+    else:
+        awake_on = nosleep_on()
+        awake_limit = AW_DEFAULT
+        awake_until = (time.time() + awake_limit) if awake_on else 0.0
+    awake_touch_ts = 0.0
     modal = None                 # None | "awake_on"
     cancel_arm_until = 0.0
     toast_text = ""
@@ -631,13 +646,43 @@ def main():
         toast_text = txt
         toast_until = time.time() + secs
 
+    def awake_label(lim=None):
+        lim = awake_limit if lim is None else lim
+        for sec, lab in AW_LIMITS:
+            if sec == lim:
+                return lab
+        return "10 分钟"
+
+    def sync_awake(st):
+        """把共享状态同步到菜单本地变量，返回 (was_on, now_on)。"""
+        nonlocal awake_on, awake_limit, awake_until
+        if not isinstance(st, dict):
+            return awake_on, awake_on
+        was = awake_on
+        awake_on = bool(st.get("on"))
+        lim = st.get("limit")
+        if lim in (600, 1200, 1800, 0):
+            awake_limit = lim
+        awake_until = float(st.get("until") or 0.0) if awake_on else 0.0
+        return was, awake_on
+
     def note_activity(now=None):
-        nonlocal awake_last
-        if awake_on:
-            awake_last = time.time() if now is None else now
+        nonlocal awake_until, awake_touch_ts
+        if not awake_on or awake_limit <= 0:
+            return
+        t = time.time() if now is None else now
+        awake_until = t + awake_limit
+        if _awake is not None and t - awake_touch_ts >= 1.0:
+            awake_touch_ts = t
+            try:
+                sync_awake(_awake.touch(NOSLEEP_OWNER))
+            except Exception:
+                pass
 
     def awake_chip_text(now):
-        return "防休眠 开 " + mmss(awake_last + AW_IDLE - now)
+        if awake_limit <= 0:
+            return "防休眠 开 ∞"
+        return "防休眠 开 " + mmss(awake_until - now)
 
     def ensure_awake_file():
         """保持主机端防休眠：暂存本应用的 game.pid 并让 transfer.pid 指向活进程（合盖不断连）。"""
@@ -652,30 +697,58 @@ def main():
 
     def awake_off(reason):
         nonlocal awake_on
-        if not awake_on:
-            return
-        awake_on = False
+        was = awake_on
+        if _awake is not None:
+            try:
+                sync_awake(_awake.set_state(False, by=NOSLEEP_OWNER, reason=reason))
+            except Exception:
+                awake_on = False
+        else:
+            awake_on = False
         _clear_nosleep()
+        if not was:
+            return
         if reason == "idle":
-            set_toast("防休眠已关闭（10 分钟无操作或传输）", 4.0)
+            set_toast("防休眠已关闭（%s无操作或传输）" % awake_label(), 4.0)
         elif reason == "service":
             set_toast("防休眠已关闭（服务已停止）", 3.5)
-        elif reason == "manual":
-            set_toast("防休眠已关闭", 2.5)
         else:
             set_toast("防休眠已关闭", 2.5)
         log("awake off: %s" % reason)
 
+    def awake_set(on, limit=None, reason="manual"):
+        nonlocal awake_on, awake_limit, awake_until
+        if limit in (600, 1200, 1800, 0):
+            awake_limit = limit
+        if _awake is not None:
+            try:
+                sync_awake(_awake.set_state(on, limit=limit, by=NOSLEEP_OWNER,
+                                           reason=None if on else reason))
+            except Exception:
+                awake_on = bool(on)
+                awake_until = (time.time() + awake_limit) if (awake_on and awake_limit > 0) else 0.0
+        else:
+            awake_on = bool(on)
+            awake_until = (time.time() + awake_limit) if (awake_on and awake_limit > 0) else 0.0
+        if awake_on:
+            ensure_awake_file()
+        else:
+            _clear_nosleep()
+
     def awake_toggle():
-        nonlocal awake_on, awake_last, modal
+        nonlocal modal
         if awake_on:
             awake_off("manual")
             return
-        awake_on = True
-        awake_last = time.time()
-        ensure_awake_file()
-        modal = "awake_on"           # 打开时在上屏弹窗提醒（摸「知道了」或按任意键关）
-        log("awake on pidfile=%r" % (_read_pidfile(),))
+        awake_set(True, limit=awake_limit)
+        modal = "awake_on"           # 打开时在上屏弹窗提醒（可选倒计时 / 按任意键关）
+        log("awake on limit=%s pidfile=%r" % (awake_limit, _read_pidfile()))
+
+    def choose_awake_limit(lim):
+        if lim not in (600, 1200, 1800, 0):
+            return
+        awake_set(True, limit=lim)
+        log("awake limit=%s" % lim)
 
     def refresh_hud(now):
         nonlocal hud, done_key, hud_active, hud_active_ts, hud_hold_until
@@ -881,17 +954,27 @@ def main():
         rect, box, text, fit, tw = T_
         P = PAL
         rect(0, 0, 640, 480, (8, 10, 18), 182)
-        box(88, 118, 464, 244, P["CARD"], P["GOLD"], 3)
-        box(104, 134, 432, 44, P["GOLD_D"], P["GOLD"], 2)
-        text(fmed, "防休眠已开启", 320, 142, P["GOLD"], center=True)
-        text(fsmall, fit(fsmall, "掌机不会因空闲休眠或合盖断开连接", 420),
-             320, 194, P["BODY"], center=True)
-        text(fsmall, fit(fsmall, "10 分钟无操作或传输会自动关闭", 420),
-             320, 222, P["GRAY"], center=True)
-        text(fsmall, fit(fsmall, "按任意键关闭提醒；之后按 Y 可手动关闭", 420),
-             320, 250, P["GRAY"], center=True)
-        box(200, 296, 240, 48, P["GOLD"], P["GOLD"], 2)
-        text(fmed, "知道了", 320, 306, P["INK"], center=True)
+        box(64, 66, 512, 348, P["CARD"], P["GOLD"], 3)
+        box(80, 82, 480, 44, P["GOLD_D"], P["GOLD"], 2)
+        text(fmed, "防休眠已开启", 320, 90, P["GOLD"], center=True)
+        text(fsmall, fit(fsmall, "掌机不会因空闲休眠或合盖断开连接", 460),
+             320, 142, P["BODY"], center=True)
+        text(fsmall, "选择倒计时（点选立即生效，与网页端联动）：", 320, 170, P["GRAY"], center=True)
+        for i, (sec, lab) in enumerate(AW_LIMITS):
+            bx = 94 + i * 115
+            sel = (awake_limit == sec)
+            box(bx, 192, 106, 46, P["GOLD"] if sel else P["PANEL2"],
+                P["GOLD"] if sel else P["BORDER"], 2)
+            text(fsmall, lab, bx + 53, 201, P["INK"] if sel else P["BODY"], center=True)
+        if awake_limit <= 0:
+            cur = "当前：不限时，需要手动关闭"
+        else:
+            cur = "当前：%s无操作或传输后自动关闭" % awake_label()
+        text(fsmall, fit(fsmall, cur, 460), 320, 254, P["GOLD"], center=True)
+        text(fsmall, fit(fsmall, "按任意键或点「确定」关闭提醒；之后按 Y 可手动关闭", 460),
+             320, 280, P["GRAY"], center=True)
+        box(200, 312, 240, 48, P["GOLD"], P["GOLD"], 2)
+        text(fmed, "确定", 320, 322, P["INK"], center=True)
 
     # ---- 上屏：状态 / 地址 / 二维码 / 按钮 ----
     def _draw_top(T_, addrs, now):
@@ -1151,7 +1234,15 @@ def main():
         """触摸/鼠标点击：按窗口和逻辑坐标（640×480）分发。"""
         nonlocal modal, cancel_arm_until, done
         if modal and wid == top_wid:     # 弹窗只在上屏，只有上屏触摸会先关弹窗
-            if 200 <= lx <= 440 and 296 <= ly <= 344:
+            if 192 <= ly <= 238:
+                for i, (sec, _lab) in enumerate(AW_LIMITS):
+                    bx = 94 + i * 115
+                    if bx <= lx <= bx + 106:
+                        choose_awake_limit(sec)
+                        note_activity(now)
+                        break
+                return
+            if 200 <= lx <= 440 and 312 <= ly <= 360:
                 modal = None
                 note_activity(now)
             return
@@ -1287,14 +1378,35 @@ def main():
                         _awake.reap()
                     except Exception:
                         pass
-                if awake_on:
-                    if not nosleep_on():
-                        awake_off("stopped")
-                    elif now - awake_last >= AW_IDLE:
+                if _awake is not None:
+                    try:
+                        st = _awake.get_state()
+                    except Exception:
+                        st = None
+                    if isinstance(st, dict):
+                        was_on = awake_on
+                        sync_awake(st)
+                        if was_on and not awake_on:
+                            rsn = st.get("reason") or "off"
+                            by = st.get("by") or ""
+                            if rsn == "idle":
+                                set_toast("防休眠已关闭（%s无操作或传输）" % awake_label(), 4.0)
+                            elif rsn == "service":
+                                set_toast("防休眠已关闭（服务已停止）", 3.5)
+                            elif by == "web":
+                                set_toast("防休眠已关闭（网页端）", 3.5)
+                            else:
+                                set_toast("防休眠已关闭", 2.5)
+                            log("awake off by shared state: reason=%s by=%s" % (rsn, by))
+                        elif not was_on and awake_on:
+                            set_toast("防休眠已开启（网页端，%s）" % awake_label(), 3.5)
+                            log("awake on by shared state: by=%s" % (st.get("by") or ""))
+                else:
+                    if awake_on and awake_limit > 0 and now >= awake_until:
                         awake_off("idle")
-                    elif state_on and now - last_ensure > 5.0:
-                        last_ensure = now
-                        ensure_awake_file()
+                if awake_on and state_on and now - last_ensure > 5.0:
+                    last_ensure = now
+                    ensure_awake_file()
 
             # 只在画面内容变化时重画（时钟每秒、进度每 0.35 秒），外加 1 秒兜底
             hs = hud.get("state", "idle") if isinstance(hud, dict) else "idle"
@@ -1303,7 +1415,8 @@ def main():
             sig = (
                 time.strftime("%H:%M:%S", time.localtime(now)),
                 state_on, awake_on,
-                int(awake_last + AW_IDLE - now) if awake_on else -1,
+                awake_limit,
+                (-1 if awake_limit <= 0 else int(awake_until - now)) if awake_on else -1,
                 modal, hs, vm,
                 (int(round(float(hud.get("pct", 0)))),
                  int(round(float(hud.get("tpct", hud.get("pct", 0))))),
