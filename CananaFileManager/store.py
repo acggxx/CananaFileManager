@@ -345,12 +345,13 @@ def _load_catalog():
     return {"apps": []}
 
 
-def _fetch_release_cache(timeout=10):
+def _fetch_release_cache(timeout=10, force=True):
     """并行预取各 repo 的 releases 到 CN_WORK_DIR/api/<repo>.json，供 CLI 读本地文件。
 
     CLI 的 resolve() 原本对每个 repo 串行访问 GitHub API（掌机 20s 超时 / 403 限流，
     15 个应用能拖到 80s）。这里用镜像 + 多线程并发拉好，CLI 只需读本地 JSON。
-    返回 (api_template, ok_count, total)。repo 名含 '/' 时编码进文件名。
+    force=True（手动刷新）时总是重新拉取，避免旧缓存把刚发布的新版本一直挡在外面；
+    拉取失败则保留旧缓存供 CLI 使用。返回 (api_template, ok_count, total)。repo 名含 '/' 时编码进文件名。
     """
     api_dir = os.path.join(CN_WORK_DIR, "api")
     try:
@@ -368,7 +369,8 @@ def _fetch_release_cache(timeout=10):
     def one(repo):
         # CLI 用 API.format(repo=repo)，文件名须是 <repo>.json（repo 含 '/' 即子目录）
         fn = os.path.join(api_dir, repo + ".json")
-        if os.path.isfile(fn) and os.path.getsize(fn) > 64:
+        have = os.path.isfile(fn) and os.path.getsize(fn) > 64
+        if have and not force:
             return True
         urls = [
             "https://gh-proxy.com/https://api.github.com/repos/%s/releases?per_page=100" % repo,
@@ -388,7 +390,7 @@ def _fetch_release_cache(timeout=10):
                         return True
                 except Exception:
                     pass
-        return False
+        return have
 
     ok = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
@@ -427,7 +429,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.11"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.12"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -437,7 +439,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
         except Exception:
             pass
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.11"})
+        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.12"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read(limit + 1)
             return data if len(data) <= limit else None
@@ -1035,7 +1037,7 @@ def _curl_download(url, dest, total, source, timeout=1800, cancel_evt=None):
     except OSError:
         pass
     cmd = ["curl", "-fSL", "--connect-timeout", "6", "--speed-time", "25", "--speed-limit", "2048",
-           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.11", "-o", tmp, url]
+           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.12", "-o", tmp, url]
     kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if os.name == "posix":
         kw["start_new_session"] = True
