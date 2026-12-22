@@ -1,8 +1,8 @@
-# CananaFileManager（CFM 纯中文独立版 · 1.0.13）
+# CananaFileManager（CFM 纯中文独立版 · 1.0.14）
 
 给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。跑在 BananaOS 上（Anbernic RG DS / RG DS Plus，RK3568），任何带 `python3` 的 Linux 也都能跑。
 
-本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.13，基于主线 2.6）。
+本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.14，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
 - **两个根**：卡1 `/data` 和 卡2 `/run/sd2`（插着才显示）
@@ -69,7 +69,7 @@
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.13.tar.gz -C /data
+tar xzf CananaFileManager-1.0.14.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -83,7 +83,7 @@ sh stop.sh
 python3 CananaFileManager.py    # 或者前台直接跑
 ```
 
-**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.13` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
+**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.14` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
 
 ## 使用
 
@@ -143,6 +143,7 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 - **1.0.11**（CFM 纯中文独立版）— 商店目录**强定位国区**：在线目录固定为 zjz1012/BananaLinux `china-edition` 分支的 `catalog.json`，自动叠加中文汉化 `catalog.zh-CN.json`（summary/description），随应用内置一份权威目录副本。CFM 改用独立的目录工作副本，系统内置商店刷新时被改写成上游地址的 `/data/store/data/catalog.json` 不再影响网页端。刷新改为走 GitHub 镜像（gh-proxy / jsDelivr / ghfast，掌机实测 0.5~2s）拉目录与检查版本（API 也走镜像避开 403 限流 / 20s 超时），几秒内完成；网络不通时自动回退随包国区副本，不再出现「刷新商店列表失败、保留缓存」。
 - **1.0.12**（CFM 纯中文独立版）— 修复「更新到 1.0.11 后网页端商店仍看不到新版」：商店版本检查用的 releases 缓存（`data/store-cache/cn-catalog/api/<repo>.json`）之前只要文件存在就直接复用，1.0.11 发布前 1 分钟写入的缓存把 CFM 最新版一直锁在 1.0.10。现在点「刷新商店目录」会强制并行重拉各仓库 releases（gh-proxy 镜像优先、直连兜底），拉取失败才保留旧缓存；刷新后即显示 1.0.11 为最新版。
 - **1.0.13**（CFM 纯中文独立版）— 修复镜像缓存导致新版本仍不显示：gh-proxy 会缓存 GitHub API / raw 响应，发布 1.0.12 后镜像仍返回旧的 releases 列表（最新只到 1.0.11）。现在每次「刷新商店目录」拉取 releases 与国区目录/中文汉化时都在 URL 追加 `cb=<时间戳>` 防缓存参数（GitHub API 与 raw 忽略该参数，镜像按完整 URL 缓存），刷新后立即看到 1.0.12。
+- **1.0.14**（CFM 纯中文独立版）— 本地主题库改定位到 `/data/banana/themes`（与解压目标同一目录，旧版 `data/theme` 里的 ZIP 首次启动自动迁移）；「应用主题」/「恢复默认」后立即生效：向 `banana-ui` 发 SIGINT 让其干净退出（不播关机动画），由 init 的 respawn 立刻重启主菜单并读取新主题，无需重启掌机（有游戏/应用在前台时信号等它退出后再生效，不打断游戏）。
 - 主题管理本地主题库每行加预览图：先在在线索引里按主题匹配 BananaThemes 的预览截图（加载失败自动降级），没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo；新增 `/api/themes/preview` 直接读 ZIP 内图片）。
 - 主题管理把「📦 本地主题库」和「🌐 在线主题」改成顶部标签页切换（带数量），不再上下同时铺开，默认显示本地主题库并记住上次选择。
 

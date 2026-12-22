@@ -2,25 +2,26 @@
 """主题管理（BananaThemes 主题库）—— CananaFileManager 网页端模块。
 
 在线主题列表来自 BananaThemes 网站（https://zjz1012.github.io/BananaThemes/index.json），
-下载的主题 ZIP 统一保存在本应用 data/theme/ 主题库里（没有就新建）。
-「应用主题」按 BananaThemes 网站的安装说明：把 ZIP 直接解压到掌机的
-banana/themes/（/data/banana/themes/）覆盖同名文件，并把当前主题写入
-/data/banana/settings.conf 的 theme = user:<入口名>；「恢复默认」删除由本页解压的
-文件并把 theme 还原为应用前的值（默认 dark）。
-「导入本地主题」可把浏览器本地的主题 ZIP 上传到 data/theme 主题库。
+下载 / 导入的主题 ZIP（本地主题库）与解压目标统一放在 /data/banana/themes/（没有就新建）。
+「应用主题」按 BananaThemes 网站的安装说明：把 ZIP 直接解压到 /data/banana/themes/
+覆盖同名文件，把当前主题写入 /data/banana/settings.conf 的 theme = user:<入口名>，
+并立即让掌机主菜单重新加载（向 banana-ui 发 SIGINT，由 init 的 respawn 马上重启菜单），
+无需重启掌机；「恢复默认」删除由本页解压的文件并把 theme 还原为应用前的值（默认 dark），同样立刻生效。
+「导入本地主题」可把浏览器本地的主题 ZIP 上传到 /data/banana/themes 主题库。
 默认主题 Banana Dusk 随应用打包（default-theme/），启动 / 读取主题库时自动放回
-data/theme；默认主题不可删除（页面不提供删除按钮，接口也会拒绝，恢复默认也不删它）。
+/data/banana/themes；默认主题不可删除（页面不提供删除按钮，接口也会拒绝，恢复默认也不删它）。
+旧版主题库 data/theme 里的 ZIP 首次启动会自动迁移到 /data/banana/themes。
 
 页面：
   /themes?root=...           主题管理页（在线主题 + 主题库 + 导入 + 恢复默认）
 接口（都返回 JSON）：
   /api/themes/index          在线主题列表（读网站 index.json，失败回退缓存）
-  /api/themes/local          主题库 data/theme 的本地主题 + 当前应用状态
-  /api/themes/download?id=   下载网站上的某个主题 ZIP 到 data/theme（校验大小与 sha256）
+  /api/themes/local          主题库 /data/banana/themes 的本地主题 + 当前应用状态
+  /api/themes/download?id=   下载网站上的某个主题 ZIP 到 /data/banana/themes（校验大小与 sha256）
   /api/themes/delete?file=   删除主题库里的某个 ZIP
-  /api/themes/apply?file=    解压指定 ZIP 到 banana/themes 并写入主题设置
-  /api/themes/restore        一键恢复默认：删掉本页解压过的文件，主题设置还原
-  POST /api/themes/import?name=...   请求体为 ZIP 字节，导入到 data/theme
+  /api/themes/apply?file=    解压指定 ZIP 到 /data/banana/themes 并写入主题设置、立即刷新主菜单
+  /api/themes/restore        一键恢复默认：删掉本页解压过的文件，主题设置还原并立即刷新主菜单
+  POST /api/themes/import?name=...   请求体为 ZIP 字节，导入到 /data/banana/themes
 """
 import hashlib
 import html
@@ -28,6 +29,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -39,15 +41,18 @@ import zipfile
 
 SELF_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.environ.get("CFM_DIR") or SELF_DIR
-LIB_DIR = os.path.abspath(os.path.join(STATE_DIR, "theme"))
+THEME_DEST = os.environ.get("CFM_THEME_DEST") or "/data/banana/themes"
+# 本地主题库（主题 ZIP）与解压目标合一：/data/banana/themes，可直接用文件管理器/SSH 往里放 ZIP
+LIB_DIR = os.environ.get("CFM_THEME_LIB") or THEME_DEST
+# 旧版主题库（data/theme）只迁移 ZIP，applied.json 等状态文件留在 CFM 数据目录
+LEGACY_LIB_DIR = os.path.abspath(os.path.join(STATE_DIR, "theme"))
 CACHE_DIR = os.path.abspath(os.path.join(STATE_DIR, "theme-cache"))
 INDEX_CACHE = os.path.join(CACHE_DIR, "index.json")
-MANIFEST = os.path.join(LIB_DIR, "applied.json")
+MANIFEST = os.path.join(LEGACY_LIB_DIR, "applied.json")
 SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
-THEME_DEST = os.environ.get("CFM_THEME_DEST") or "/data/banana/themes"
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.13"
+UA = "CananaFileManager/1.0.14"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
@@ -65,7 +70,7 @@ except ValueError:
 # 主题包下载 / 索引联网都串行化：多标签页或连续点击时排队执行，不会并发抢带宽、抢同一个临时文件
 _DL_LOCK = threading.Lock()
 _INDEX_LOCK = threading.Lock()
-# 默认主题：随应用打包的 Banana Dusk（default-theme/），自动预置进 data/theme 主题库，不可删除
+# 默认主题：随应用打包的 Banana Dusk（default-theme/），自动预置进 /data/banana/themes 主题库，不可删除
 DEFAULT_THEME_ID = "banana-dusk"
 DEFAULT_THEME_ENTRY = "banana-dusk.json"
 DEFAULT_THEME_FILE = "banana-dusk-1.0.0-58ab6609edaf.zip"
@@ -73,9 +78,38 @@ BUNDLED_THEME = os.path.join(SELF_DIR, "default-theme", DEFAULT_THEME_FILE)
 
 
 # ---------- 基础工具 ----------
+def _migrate_legacy_library():
+    """把旧版 data/theme 里的主题 ZIP 搬到 /data/banana/themes（目标已有同名文件就跳过并清掉旧副本）。"""
+    try:
+        if os.path.realpath(LEGACY_LIB_DIR) == os.path.realpath(LIB_DIR) or not os.path.isdir(LEGACY_LIB_DIR):
+            return
+        names = [n for n in os.listdir(LEGACY_LIB_DIR)
+                 if n.lower().endswith(".zip") and not n.startswith(".") and os.path.isfile(os.path.join(LEGACY_LIB_DIR, n))]
+    except OSError:
+        return
+    for n in names:
+        src = os.path.join(LEGACY_LIB_DIR, n)
+        dst = os.path.join(LIB_DIR, n)
+        tmp = ""
+        try:
+            if not os.path.exists(dst):
+                tmp = dst + ".mig-%d" % os.getpid()
+                shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
+            os.remove(src)
+        except OSError:
+            try:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except Exception:
+                pass
+
+
 def _ensure_dirs():
     os.makedirs(LIB_DIR, exist_ok=True)
+    os.makedirs(LEGACY_LIB_DIR, exist_ok=True)
     os.makedirs(CACHE_DIR, exist_ok=True)
+    _migrate_legacy_library()
     _ensure_default_theme()
 
 
@@ -110,7 +144,7 @@ def _find_default_theme():
 
 
 def _ensure_default_theme():
-    """默认主题随应用打包；主题库里没有时自动放回去（放在 data/theme 里，与其他主题一样可被应用）。"""
+    """默认主题随应用打包；主题库里没有时自动放回去（放在 /data/banana/themes 里，与其他主题一样可被应用）。"""
     have = _find_default_theme()
     if have:
         return have
@@ -211,7 +245,7 @@ def _curl_bytes(url, timeout=20, limit=8 << 20):
 
 
 def _theme_proxy():
-    """可选下载代理：环境变量 CFM_THEME_PROXY，或主题库上层 data/theme-proxy.txt 第一行（如 http://192.168.5.19:7890）。
+    """可选下载代理：环境变量 CFM_THEME_PROXY，或 CFM 数据目录 data/theme-proxy.txt 第一行（如 http://192.168.5.19:7890）。
     配了就先走代理（局域网里电脑开的 Clash / 代理），代理不通的轮次自动回落到直连多节点。"""
     p = (os.environ.get("CFM_THEME_PROXY") or "").strip()
     if p:
@@ -899,6 +933,34 @@ def delete_local(file):
 
 
 # ---------- 应用 / 恢复默认 ----------
+def _reload_menu():
+    """让掌机主菜单立刻应用新主题：向 banana-ui 发 SIGINT（正常退出、不播关机动画），
+    init 的 respawn 会立刻重新拉起 banana-ui-session 并读取 settings.conf 的新主题。
+    若此时有游戏/应用在前台（banana-ui 正在等待子进程），信号会在它退出后生效，不会打断游戏。"""
+    pids = []
+    try:
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                with open("/proc/%s/comm" % d, "r", encoding="utf-8", errors="replace") as f:
+                    comm = f.read().strip()
+            except OSError:
+                continue
+            if comm == "banana-ui":
+                pids.append(int(d))
+    except OSError:
+        return []
+    sent = []
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGINT)
+            sent.append(pid)
+        except OSError:
+            pass
+    return sent
+
+
 def _set_theme_setting(value):
     """改 /data/banana/settings.conf 的 theme = 行；返回 (ok, before, error)"""
     path = SETTINGS_CONF
@@ -1040,9 +1102,11 @@ def apply_theme(file):
                    "type": meta.get("type"), "theme": theme_value}
     m["theme_value"] = theme_value if ok_set else ""
     _save_manifest(m)
+    reloaded = _reload_menu() if ok_set else []
     return {"ok": True, "file": os.path.basename(p), "entry": meta.get("entry"), "name": meta.get("name"),
             "type": meta.get("type"), "dest": THEME_DEST, "count": len(written), "written": written[:60],
-            "setting_ok": ok_set, "setting_error": serr, "theme_value": theme_value, "before": before}
+            "setting_ok": ok_set, "setting_error": serr, "theme_value": theme_value, "before": before,
+            "reloaded": len(reloaded)}
 
 
 def restore_default():
@@ -1057,7 +1121,9 @@ def restore_default():
             os.remove(MANIFEST)
     except OSError:
         pass
-    return {"ok": True, "removed": removed, "theme": orig or "dark", "setting_ok": ok_set, "setting_error": serr}
+    reloaded = _reload_menu() if ok_set else []
+    return {"ok": True, "removed": removed, "theme": orig or "dark", "setting_ok": ok_set, "setting_error": serr,
+            "reloaded": len(reloaded)}
 
 
 def preview_api(file):
@@ -1224,7 +1290,7 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <div class="card hero">
  <div>
   <h2>🎨 主题管理</h2>
-  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>data/theme</b> 主题库里（没有会自动新建）。下载自动多源切换：主源 <b>GitHub Pages</b> 失败或停滞时改走索引里的备用源 <b>GitHub Releases</b>（<code>mirrors</code> 字段），从已下载的断点接着下。本地主题库排版与在线主题一致（卡片 + 预览图）：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）并写入 BananaOS 主题设置；「恢复默认」可一键撤回本页解压过的文件并把主题还原。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
+  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>；下载的主题 ZIP 保存在本应用的 <b>/data/banana/themes</b> 主题库里（没有会自动新建）。下载自动多源切换：主源 <b>GitHub Pages</b> 失败或停滞时改走索引里的备用源 <b>GitHub Releases</b>（<code>mirrors</code> 字段），从已下载的断点接着下。本地主题库排版与在线主题一致（卡片 + 预览图）：先在在线索引里按主题匹配 BananaThemes 的预览截图，没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo）。点「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 <b>banana/themes/</b>（覆盖同名文件）、写入 BananaOS 主题设置并<b>立即刷新主菜单主题</b>（无需重启掌机）；「恢复默认」可一键撤回本页解压过的文件并把主题还原并立即生效。默认主题 <b>Banana Dusk</b> 随应用预置在主题库里，<b>不能删除</b>；自己下载或导入的主题可以删除。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div class="row">
@@ -1287,7 +1353,7 @@ function localByZip(z){for(var i=0;i<LOCAL.length;i++){if(LOCAL[i].file===z)retu
 function localForIndex(t){for(var i=0;i<LOCAL.length;i++){var l=LOCAL[i];if((l.entry&&l.entry===t.entry)||l.file===t.zip)return l}return null}
 function renderStats(){
  var el=document.getElementById('statline');var h='';
- h+='<span class="chip">主题库：'+esc(LIB||'data/theme')+'（'+LOCAL.length+' 个压缩包）</span>';
+ h+='<span class="chip">主题库：'+esc(LIB||'/data/banana/themes')+'（'+LOCAL.length+' 个压缩包）</span>';
  if(APPLIED&&APPLIED.zip)h+='<span class="chip ok">当前已应用：'+esc(APPLIED.name||APPLIED.zip)+'（'+esc(APPLIED.theme||'')+'）</span>';
  else h+='<span class="chip">当前：未应用本页主题（系统默认）</span>';
  h+='<span class="chip">解压目标：'+esc(DEST||'/data/banana/themes')+'</span>';
@@ -1297,7 +1363,7 @@ function renderStats(){
 }
 function renderLocal(){
  var el=document.getElementById('localList');var arr=LOCAL||[];
- if(!arr.length){el.innerHTML='<div class="empty">主题库还是空的：点上方「下载」或「导入本地主题」把 ZIP 放进 data/theme。</div>';return}
+ if(!arr.length){el.innerHTML='<div class="empty">主题库还是空的：点上方「下载」或「导入本地主题」把 ZIP 放进 /data/banana/themes。</div>';return}
  var h='';
  arr.forEach(function(t){
   var badge=t.type?'<span class="tbadge '+esc(t.type)+'">'+typeText(t.type)+'</span>':'';
@@ -1403,7 +1469,7 @@ function pumpDLQ(){
   var rest=DLQ.length;
   if(r&&r.ok){
    DLSTAT.done++;applyResult(r);
-   toast((r.already?'主题包已在主题库：':'已下载到 data/theme：')+r.file+(rest?'（队列还剩 '+rest+' 个）':''));
+   toast((r.already?'主题包已在主题库：':'已下载到 /data/banana/themes：')+r.file+(rest?'（队列还剩 '+rest+' 个）':''));
   }else{
    DLSTAT.fail++;renderOnline();
    toast('下载失败「'+themeName(id)+'」：'+((r&&r.error)||'未知错误')+(rest?'，继续下一个…':''));
@@ -1417,7 +1483,7 @@ function pumpDLQ(){
 }
 function applyTheme(file){
  if(BUSY[file])return;
- if(!window.confirm('应用主题「'+file+'」？\\n\\n将按网站安装说明把该 ZIP 直接解压到 '+DEST+' 覆盖同名文件，并把当前主题设为它。'))return;
+ if(!window.confirm('应用主题「'+file+'」？\\n\\n将按网站安装说明把该 ZIP 直接解压到 '+DEST+' 覆盖同名文件，把当前主题设为它，并立即刷新掌机主菜单。'))return;
  BUSY[file]='apply';renderLocal();renderOnline();
  jget('/api/themes/apply?file='+encodeURIComponent(file)).then(function(r){
   delete BUSY[file];
@@ -1425,11 +1491,12 @@ function applyTheme(file){
   applyResult(r);
   var msg='已应用：'+r.name+'（解压 '+r.count+' 个文件到 '+r.dest+'）';
   if(!r.setting_ok)toast(msg+'；但写入主题设置失败：'+r.setting_error);
-  else toast(msg+'；主题设置 '+r.theme_value+' 已写入，回到主界面若没变请重启掌机');
+  else if(r.reloaded)toast(msg+'；掌机主菜单已立即刷新主题');
+  else toast(msg+'；主题设置 '+r.theme_value+' 已写入，掌机主菜单下次启动生效');
  }).catch(function(e){delete BUSY[file];renderLocal();renderOnline();toast('应用失败：'+e)});
 }
 function delTheme(file){
- if(!window.confirm('从主题库 data/theme 删除「'+file+'」？'))return;
+ if(!window.confirm('从主题库 /data/banana/themes 删除「'+file+'」？'))return;
  jget('/api/themes/delete?file='+encodeURIComponent(file)).then(function(r){
   if(!r.ok){toast(r.error||'删除失败');return}
   applyResult(r);toast('已从主题库删除：'+file);
@@ -1440,7 +1507,7 @@ function restoreDefault(){
  jget('/api/themes/restore').then(function(r){
   if(!r.ok){toast(r.error||'恢复失败');return}
   applyResult(r);
-  toast('已恢复默认主题（删除 '+r.removed+' 个文件，theme = '+r.theme+'）'+(r.setting_ok?'':'；设置写入失败：'+r.setting_error));
+  toast('已恢复默认主题（删除 '+r.removed+' 个文件，theme = '+r.theme+'）'+(r.setting_ok?(r.reloaded?'，掌机主菜单已立即刷新':'，下次启动生效'):'；设置写入失败：'+r.setting_error));
  }).catch(function(e){toast('恢复失败：'+e)});
 }
 function importFile(inp){
@@ -1452,7 +1519,7 @@ function importFile(inp){
  .then(function(r){return r.json()}).then(function(r){
   btn.disabled=false;btn.textContent='📥 导入本地主题';inp.value='';
   if(!r.ok){toast(r.error||'导入失败');return}
-  applyResult(r);toast('已导入到主题库 data/theme：'+r.file+'（'+r.name+'）');
+  applyResult(r);toast('已导入到主题库 /data/banana/themes：'+r.file+'（'+r.name+'）');
  }).catch(function(e){btn.disabled=false;btn.textContent='📥 导入本地主题';inp.value='';toast('导入失败：'+e)});
 }
 function themeToggle(){
