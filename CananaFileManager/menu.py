@@ -79,7 +79,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.16"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.0.17"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
@@ -979,8 +979,9 @@ def main():
             text(fsmall, "○ 未运行", 124, 376, (169, 177, 214), center=True)
         text(fsmall, "HTTP %d" % HTTP_PORT, 206, 376, P["BODY"])
         if awake_on:
+            # 下屏只显示开关状态（倒计时只在上屏显示）
             box(356, 360, 240, 48, P["GOLD_D"], P["GOLD"], 2)
-            text(fsmall, awake_chip_text(now), 476, 376, P["GOLD"], center=True)
+            text(fsmall, "防休眠 开 · 点此设置", 476, 376, P["GOLD"], center=True)
         else:
             box(356, 360, 240, 48, (40, 44, 62), P["EDGE"], 2)
             text(fsmall, "防休眠 关 · 点此设置", 476, 376, P["DIM"], center=True)

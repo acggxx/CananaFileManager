@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.16）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.17）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -4275,7 +4275,7 @@ def _awake_status():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.16"
+    server_version = "CananaFileManager/1.0.17"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4780,10 +4780,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
 
         if u.path == "/api/themes/preview":
-            # 本地主题库预览图：直接读 /data/banana/themes 里主题 ZIP 内的图片（先在线匹配，在线没有才走这里）
+            # 本地主题库预览图：已安装主题（解压在 /data/banana/themes 的 JSON + 资源文件）里的图片（先在线匹配，在线没有才走这里）
             if _themepage is None:
                 return self.send_error(404, "themes module missing")
-            code, ctype, body = _themepage.preview_api((q.get("file") or [""])[0])
+            code, ctype, body = _themepage.preview_api((q.get("file") or [""])[0], (q.get("p") or [""])[0])
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "private, max-age=3600")
