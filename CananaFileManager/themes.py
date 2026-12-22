@@ -25,6 +25,7 @@ theme = user:<入口名> 并立即让掌机主菜单重新加载（向 banana-ui
 """
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -53,10 +54,16 @@ MANIFEST = os.path.join(LEGACY_LIB_DIR, "applied.json")
 SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.0.17"
+UA = "CananaFileManager/1.0.18"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
+# 合集包（多级嵌套 ZIP，如「合集套合集」）：递归扫描内部主题 ZIP 并暂存等待勾选
+MAX_NEST_DEPTH = 4            # 最多向下展开几层 ZIP
+MAX_NEST_ITEMS = 200          # 一次合集包最多列出的主题数
+MAX_NEST_BYTES = 256 << 20    # 递归读取内层 ZIP 的累计字节上限（防压缩炸弹）
+IMPORT_STAGE_DIR = os.path.join(CACHE_DIR, "import")   # 合集包解出的待选主题临时目录（TTL 清理）
+IMPORT_STAGE_TTL = 1800
 MIRRORS = [u.strip() for u in (os.environ.get("CFM_THEME_MIRRORS") if os.environ.get("CFM_THEME_MIRRORS") is not None else "https://gh-proxy.com/,https://ghfast.top/").split(",") if u.strip()]
 # GitHub Pages（Fastly）官方 IP：掌机 DNS 给出的节点时快时慢 / 偶发连不上，
 # 下载时轮询这些 IP（curl --resolve 只换连接地址，TLS 证书与 Host 不变），哪个通用哪个。
@@ -319,6 +326,7 @@ def _ensure_dirs():
         return
     _BOOT["busy"] = True
     try:
+        _cleanup_stale_imports()
         _migrate_installed_themes()
         _ensure_default_theme()
     finally:
@@ -972,6 +980,24 @@ def _cleanup_stale_parts(max_age=900):
                     os.remove(p)
             except OSError:
                 pass
+    _cleanup_stale_imports()
+
+
+def _cleanup_stale_imports(max_age=None):
+    """清掉合集包导入暂存目录（超过 TTL 没再操作的才删）。"""
+    max_age = IMPORT_STAGE_TTL if max_age is None else max_age
+    now = time.time()
+    try:
+        names = os.listdir(IMPORT_STAGE_DIR)
+    except OSError:
+        return
+    for n in names:
+        p = os.path.join(IMPORT_STAGE_DIR, n)
+        try:
+            if now - os.path.getmtime(p) > max_age:
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def _sha256_file(path):
@@ -1171,8 +1197,192 @@ def _download_theme_locked(theme_id):
     return res
 
 
+def _scan_nested_zip(zip_path, stage_dir, rel_prefix, depth, state):
+    """递归扫描压缩包里的主题 ZIP（支持合集套合集，多级嵌套）：单主题 ZIP 暂存为候选，合集 ZIP 继续向下找。"""
+    if depth > MAX_NEST_DEPTH or state.get("note"):
+        return
+    try:
+        zf = zipfile.ZipFile(zip_path)
+    except Exception:
+        return
+    try:
+        infos = zf.infolist()
+        for zi in infos:
+            if state.get("note"):
+                return
+            raw = zi.filename.replace("\\", "/")
+            parts = [x for x in raw.split("/") if x not in ("", ".")]
+            if not parts or any(x == ".." for x in parts) or raw.startswith("/"):
+                continue
+            if any(x == "__MACOSX" or x.startswith(".") for x in parts):
+                continue
+            if zi.is_dir() or not raw.lower().endswith(".zip"):
+                continue
+            rel = ((rel_prefix + "/") if rel_prefix else "") + "/".join(parts)
+            try:
+                if zi.file_size > MAX_ZIP:
+                    continue
+                with zf.open(zi) as src:
+                    data = src.read(MAX_ZIP + 1)
+            except Exception:
+                continue
+            if not data or len(data) > MAX_ZIP:
+                continue
+            if state["bytes"] + len(data) > MAX_NEST_BYTES:
+                state["note"] = "合集包展开后太大（上限 %s），已停止扫描后续内容" % _human(MAX_NEST_BYTES)
+                return
+            state["bytes"] += len(data)
+            if not zipfile.is_zipfile(io.BytesIO(data)):
+                continue
+            state["seq"] += 1
+            fid = state["seq"]
+            fpath = os.path.join(stage_dir, "%03d.zip" % fid)
+            try:
+                with open(fpath, "wb") as f:
+                    f.write(data)
+            except OSError:
+                continue
+            meta = _theme_meta_from_zip(fpath)
+            if meta.get("ok"):
+                if len(state["items"]) >= MAX_NEST_ITEMS:
+                    try:
+                        os.remove(fpath)
+                    except OSError:
+                        pass
+                    state["note"] = "合集包里的主题数量超过上限（%d 个）" % MAX_NEST_ITEMS
+                    return
+                state["items"].append({"id": str(fid), "rel": rel, "name": meta.get("name") or "/".join(parts)[:-4],
+                                       "entry": meta.get("entry") or "", "type": meta.get("type") or "",
+                                       "size": len(data), "size_text": _human(len(data)),
+                                       "author": meta.get("author") or ""})
+                continue
+            # 不是单主题 ZIP：可能是下一级合集包，继续向内找
+            if depth < MAX_NEST_DEPTH:
+                _scan_nested_zip(fpath, stage_dir, rel, depth + 1, state)
+            try:
+                os.remove(fpath)
+            except OSError:
+                pass
+    finally:
+        try:
+            zf.close()
+        except Exception:
+            pass
+
+
+def _stage_nested_import(zip_path, name=""):
+    """合集包：把内层主题 ZIP 暂存到临时目录，返回候选列表等用户在网页上勾选批量导入。"""
+    _cleanup_stale_imports()
+    sid = os.urandom(8).hex()
+    stage_dir = os.path.join(IMPORT_STAGE_DIR, sid)
+    state = {"seq": 0, "bytes": 0, "items": [], "note": ""}
+    try:
+        os.makedirs(stage_dir, exist_ok=True)
+    except OSError as e:
+        return {"ok": False, "error": "创建临时目录失败：%s" % e}
+    try:
+        _scan_nested_zip(zip_path, stage_dir, "", 1, state)
+    except Exception as e:
+        state["note"] = "扫描失败：%s" % e
+    if not state["items"]:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return {"ok": False, "error": state.get("note") or "压缩包里没有找到可导入的主题（需要根目录含主题 JSON 的主题 ZIP，或内含主题 ZIP 的合集包）"}
+    inst = (_load_manifest().get("installed") or {})
+    for it in state["items"]:
+        it["installed"] = bool(it["entry"] in inst or os.path.isfile(os.path.join(LIB_DIR, it["entry"])))
+    try:
+        with open(os.path.join(stage_dir, "stage.json"), "w", encoding="utf-8") as f:
+            json.dump({"name": name, "created": int(time.time()), "items": state["items"]}, f, ensure_ascii=False)
+    except OSError as e:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+        return {"ok": False, "error": "写入临时清单失败：%s" % e}
+    keys = ("id", "name", "entry", "type", "size", "size_text", "rel", "author", "installed")
+    items = [{k: it.get(k) for k in keys} for it in state["items"]]
+    return {"ok": True, "need_select": True, "batch": True, "sid": sid, "name": name,
+            "items": items, "count": len(items), "note": state.get("note") or ""}
+
+
+def import_commit(body):
+    """按网页勾选结果批量安装合集包里的主题：body = {"picks": [["sid","id"], ...]}。"""
+    _ensure_dirs()
+    _cleanup_stale_imports()
+    try:
+        req = json.loads((body or b"").decode("utf-8", "replace") or "{}")
+    except Exception:
+        return {"ok": False, "error": "提交内容不是有效的 JSON"}
+    picks = req.get("picks") if isinstance(req, dict) else None
+    if not isinstance(picks, list) or not picks:
+        return {"ok": False, "error": "没有选择要导入的主题"}
+    if len(picks) > MAX_NEST_ITEMS:
+        return {"ok": False, "error": "一次最多导入 %d 个主题" % MAX_NEST_ITEMS}
+    stage_cache = {}
+    results = []
+    last_ok = ""
+    failed = 0
+    for pick in picks:
+        if not isinstance(pick, (list, tuple)) or len(pick) != 2:
+            results.append({"ok": False, "error": "无效的选择项"})
+            failed += 1
+            continue
+        sid, iid = str(pick[0]), str(pick[1])
+        if not re.match(r"^[0-9a-f]{16}$", sid) or not iid.isdigit():
+            results.append({"ok": False, "error": "无效的选择项"})
+            failed += 1
+            continue
+        if sid not in stage_cache:
+            sd = os.path.join(IMPORT_STAGE_DIR, sid)
+            meta = None
+            try:
+                with open(os.path.join(sd, "stage.json"), encoding="utf-8") as f:
+                    meta = json.load(f)
+            except Exception:
+                meta = None
+            items = {}
+            if isinstance(meta, dict):
+                for it in (meta.get("items") or []):
+                    if isinstance(it, dict) and it.get("id"):
+                        items[str(it["id"])] = it
+            stage_cache[sid] = (sd, items)
+        sd, items = stage_cache[sid]
+        it = items.get(iid)
+        zpath = os.path.join(sd, "%03d.zip" % int(iid))
+        if not it or not os.path.isfile(zpath):
+            results.append({"ok": False, "error": "主题已过期或不存在（临时文件已清理），请重新上传压缩包"})
+            failed += 1
+            continue
+        zmeta = _theme_meta_from_zip(zpath)
+        if not zmeta.get("ok"):
+            results.append({"ok": False, "name": it.get("name") or "", "error": zmeta.get("error") or "不是有效的主题包"})
+            failed += 1
+            continue
+        try:
+            r = _install_zip(zpath, zmeta, "import", activate=False)
+        except Exception as e:
+            r = {"ok": False, "error": str(e)}
+        if r.get("ok"):
+            last_ok = r.get("entry") or last_ok
+            results.append({"ok": True, "entry": r.get("entry"), "name": r.get("name"),
+                            "count": r.get("count", 0), "rel": it.get("rel") or ""})
+        else:
+            failed += 1
+            results.append({"ok": False, "name": it.get("name") or "", "error": r.get("error") or "安装失败"})
+    installed = sum(1 for x in results if x.get("ok"))
+    if not installed:
+        err = results[0].get("error") if results else "导入失败"
+        return {"ok": False, "error": err or "导入失败", "installed": 0, "failed": failed, "results": results}
+    act = apply_theme(last_ok) if last_ok else {"ok": False, "error": "没有可应用的入口"}
+    if failed == 0:
+        for sid in list(stage_cache.keys()):
+            shutil.rmtree(stage_cache[sid][0], ignore_errors=True)
+    return {"ok": True, "installed": installed, "failed": failed, "results": results,
+            "entry": last_ok, "name": act.get("name") or last_ok,
+            "setting_ok": bool(act.get("setting_ok")), "setting_error": act.get("setting_error") or "",
+            "theme_value": act.get("theme_value") or "", "reloaded": act.get("reloaded") or 0,
+            "dest": THEME_DEST, "error": ("" if failed == 0 else ("%d 个主题导入失败" % failed))}
+
+
 def import_upload(q, data):
-    """导入浏览器上传的主题 ZIP：临时校验后自动解压覆盖安装并立即应用，ZIP 不保存。"""
+    """导入浏览器上传的主题 ZIP：单主题包自动解压覆盖安装并立即应用；合集包（多级嵌套 ZIP）扫描后返回候选列表等待勾选批量导入。"""
     _ensure_dirs()
     name = (q.get("name") or [""])[0]
     if not name or not name.lower().endswith(".zip"):
@@ -1189,9 +1399,12 @@ def import_upload(q, data):
         if not zipfile.is_zipfile(tmp):
             return {"ok": False, "error": "不是有效的 ZIP 文件"}
         meta = _theme_meta_from_zip(tmp)
-        if not meta.get("ok"):
-            return {"ok": False, "error": meta.get("error") or "不是 BananaOS 主题包"}
-        return _install_zip(tmp, meta, "import")
+        if meta.get("ok"):
+            return _install_zip(tmp, meta, "import")
+        stage = _stage_nested_import(tmp, name)
+        if stage.get("ok"):
+            return stage
+        return {"ok": False, "error": stage.get("error") or meta.get("error") or "不是 BananaOS 主题包"}
     except Exception as e:
         return {"ok": False, "error": "导入失败：%s" % e}
     finally:
@@ -1369,8 +1582,8 @@ def _remove_managed(files):
     return removed
 
 
-def _install_zip(zip_path, meta, source="online"):
-    """解压覆盖安装主题 ZIP 到 THEME_DEST，登记文件，写入主题设置并立即刷新主菜单。"""
+def _install_zip(zip_path, meta, source="online", activate=True):
+    """解压覆盖安装主题 ZIP 到 THEME_DEST，登记文件；activate=True 时写入主题设置并立即刷新主菜单（批量导入时先不切换，最后统一应用）。"""
     m = _load_manifest()
     try:
         with open(SETTINGS_CONF, encoding="utf-8", errors="replace") as f:
@@ -1390,15 +1603,20 @@ def _install_zip(zip_path, meta, source="online"):
     stem = meta.get("id") or (entry[:-5] if entry.lower().endswith(".json") else "")
     theme_value = ("user:" + stem) if stem else ""
     _mark_installed(m, entry, written, name=meta.get("name") or "", source=source, theme_value=theme_value)
+    res = {"ok": True, "file": entry, "entry": entry, "name": meta.get("name") or entry,
+           "type": meta.get("type") or "", "dest": THEME_DEST, "count": len(written), "written": written[:60],
+           "setting_ok": False, "setting_error": "", "theme_value": theme_value, "before": "",
+           "reloaded": 0, "source": source}
+    if not activate:
+        _write_manifest(m)
+        return res
     ok_set, before, serr = _set_theme_setting(theme_value) if theme_value else (False, "", "入口 JSON 名无效")
     m["active"] = {"entry": entry, "name": meta.get("name"), "type": meta.get("type"), "theme": theme_value}
     m["theme_value"] = theme_value if ok_set else ""
     _write_manifest(m)
     reloaded = _reload_menu() if ok_set else []
-    return {"ok": True, "file": entry, "entry": entry, "name": meta.get("name") or entry,
-            "type": meta.get("type") or "", "dest": THEME_DEST, "count": len(written), "written": written[:60],
-            "setting_ok": ok_set, "setting_error": serr, "theme_value": theme_value, "before": before,
-            "reloaded": len(reloaded), "source": source}
+    res.update({"setting_ok": ok_set, "setting_error": serr, "before": before, "reloaded": len(reloaded)})
+    return res
 
 
 def apply_theme(file):
@@ -1536,7 +1754,10 @@ def api(path, q, body=None):
             r["applied"] = m.get("active")
             return r
         if sub == "import":
-            r = import_upload(q, body or b"")
+            if (q.get("commit") or [""])[0] == "1":
+                r = import_commit(body or b"")
+            else:
+                r = import_upload(q, body or b"")
             if r.get("ok"):
                 local, m = _local_list()
                 r["themes"] = local
@@ -1639,13 +1860,13 @@ html.dark .tbadge.color{background:#3a2a14;color:#f0c890;border-color:#5c4a1f}
 <div class="card hero">
  <div>
   <h2>🎨 主题管理</h2>
-  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>。点「⬇ 下载安装」会把主题 ZIP 下载到临时目录（自动多源切换：主源 <b>GitHub Pages</b> 失败或停滞时改走索引里的备用源 <b>GitHub Releases</b>，断点续传），校验后<b>自动解压覆盖到 /data/banana/themes</b>、写入主题设置并<b>立即刷新主菜单</b>，<b>压缩包不会保存到掌机</b>。本地主题库只读取 /data/banana/themes 里的<b>主题 JSON 文件</b>（每个 JSON 即一个已安装主题），排版与在线主题一致（卡片 + 预览图）：先在在线索引里匹配预览截图，没有就在已解压的主题文件里找图（主界面截图 / 背景图 / logo）。「应用主题」切换 theme 设置并立即刷新主菜单；「删除」移除该主题的 JSON 与它安装的文件；「📥 导入本地主题」同样是上传 → 自动解压覆盖 → 立即应用（不保留 ZIP）。「恢复默认」把主题设置还原为默认并立即生效（保留已安装的主题文件）。默认主题 <b>Banana Dusk</b> 随应用预置并自动解压安装，<b>不能删除</b>。</div>
+  <div class="hint">在线主题来自 BananaThemes 主题库 <a href="https://zjz1012.github.io/BananaThemes/" target="_blank" rel="noopener">zjz1012.github.io/BananaThemes</a>。点「⬇ 下载安装」会把主题 ZIP 下载到临时目录（自动多源切换：主源 <b>GitHub Pages</b> 失败或停滞时改走索引里的备用源 <b>GitHub Releases</b>，断点续传），校验后<b>自动解压覆盖到 /data/banana/themes</b>、写入主题设置并<b>立即刷新主菜单</b>，<b>压缩包不会保存到掌机</b>。本地主题库只读取 /data/banana/themes 里的<b>主题 JSON 文件</b>（每个 JSON 即一个已安装主题），排版与在线主题一致（卡片 + 预览图）：先在在线索引里匹配预览截图，没有就在已解压的主题文件里找图（主界面截图 / 背景图 / logo）。「应用主题」切换 theme 设置并立即刷新主菜单；「删除」移除该主题的 JSON 与它安装的文件；「📥 导入本地主题」可一次选择多个主题 ZIP 批量导入，也支持<b>合集包（内含主题 ZIP，可多级嵌套，如「合集套合集」）</b>：上传后先列出包里找到的主题，勾选后批量解压覆盖安装（不保留 ZIP），最后勾选的会立即应用生效。「恢复默认」把主题设置还原为默认并立即生效（保留已安装的主题文件）。默认主题 <b>Banana Dusk</b> 随应用预置并自动解压安装，<b>不能删除</b>。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div class="row">
   <button class="btn" id="btnRefresh" onclick="loadIndex(true)">🔄 刷新在线列表</button>
-  <button class="btn" id="btnImport" onclick="document.getElementById('impFile').click()">📥 导入本地主题</button>
-  <input id="impFile" type="file" accept=".zip,application/zip" style="display:none" onchange="importFile(this)">
+  <button class="btn" id="btnImport" onclick="document.getElementById('impFile').click()" title="可一次选择多个主题 ZIP；也支持内含多级 ZIP 的合集包（上传后勾选批量导入）">📥 导入本地主题</button>
+  <input id="impFile" type="file" accept=".zip,application/zip" multiple style="display:none" onchange="importFiles(this)">
   <button class="btn danger" id="btnRestore" onclick="restoreDefault()">♻ 恢复默认</button>
  </div>
 </div>
@@ -1859,21 +2080,127 @@ function restoreDefault(){
   toast('已恢复默认主题（theme = '+r.theme+'）'+(r.setting_ok?(r.reloaded?'，掌机主菜单已立即刷新':'，下次启动生效'):'；设置写入失败：'+r.setting_error));
  }).catch(function(e){toast('恢复失败：'+e)});
 }
-function importFile(inp){
- var f=inp.files&&inp.files[0];if(!f)return;
- if(!/\.zip$/i.test(f.name)){toast('只能导入 .zip 主题包');inp.value='';return}
- if(f.size>64*1024*1024){toast('主题包太大（'+fmtSize(f.size)+'，上限 64 MB）');inp.value='';return}
- var btn=document.getElementById('btnImport');btn.disabled=true;btn.textContent='上传安装中…';
- fetch('/api/themes/import?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f})
+/* 导入本地主题：支持一次选多个主题 ZIP 逐个导入；也支持合集包（多级嵌套 ZIP）——扫描后弹窗勾选批量导入 */
+let IMP_PENDING=[];
+function impCombine(groups){
+ var out=[];
+ groups.forEach(function(g){(g.items||[]).forEach(function(it){out.push(Object.assign({},it,{_sid:g.sid,_zip:g.name||''}))})});
+ return out;
+}
+function impClosePicker(){var d=document.getElementById('impPick');if(d&&d.parentNode)d.parentNode.removeChild(d)}
+function impPickCount(){var d=document.getElementById('impPick');if(!d)return 0;var n=0;d.querySelectorAll('input[type=checkbox][data-idx]').forEach(function(c){if(c.checked)n++});return n}
+function impPickRefresh(){
+ var d=document.getElementById('impPick');if(!d)return;
+ var n=impPickCount();var btn=document.getElementById('impPickGo');if(btn){btn.textContent='导入选中（'+n+' 个）';btn.disabled=!n||!!btn._busy}
+ var c=document.getElementById('impPickCnt');if(c)c.textContent='已选 '+n+' / '+IMP_PENDING.length+' 个';
+}
+function impPickAll(on){var d=document.getElementById('impPick');if(!d)return;d.querySelectorAll('input[type=checkbox][data-idx]').forEach(function(c){c.checked=on});impPickRefresh()}
+function impPickNew(){var d=document.getElementById('impPick');if(!d)return;d.querySelectorAll('input[type=checkbox][data-idx]').forEach(function(c){c.checked=!IMP_PENDING[parseInt(c.getAttribute('data-idx'),10)].installed});impPickRefresh()}
+function impOpenPicker(groups){
+ IMP_PENDING=impCombine(groups);
+ if(!IMP_PENDING.length)return;
+ impClosePicker();
+ var dark=document.documentElement.classList.contains('dark');
+ var d=document.createElement('div');d.id='impPick';
+ d.style.cssText='position:fixed;inset:0;z-index:9998;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;padding:12px';
+ var box=document.createElement('div');
+ box.style.cssText='background:'+(dark?'#1a212a':'#fff')+';color:'+(dark?'#e6edf5':'#222')+';border:1px solid '+(dark?'#33404e':'#e2e8ef')+';border-radius:14px;max-width:540px;width:100%;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.45);font:13.5px -apple-system,system-ui,"Segoe UI",sans-serif';
+ var hd=document.createElement('div');hd.style.cssText='padding:14px 16px 8px';
+ hd.innerHTML='<div style="font-weight:700;font-size:15px">📦 批量选择导入</div><div style="font-size:12.5px;opacity:.78;margin-top:4px;line-height:1.55">在压缩包里找到 <b>'+IMP_PENDING.length+'</b> 个主题（已自动识别多级嵌套 ZIP）。勾选后点「导入选中」：逐个解压覆盖到主题目录并登记，最后勾选的会立即应用生效，不保留 ZIP。</div>';
+ box.appendChild(hd);
+ var tb=document.createElement('div');tb.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 16px 8px;font-size:12.5px';
+ tb.innerHTML='<button type="button" class="btn sm" onclick="impPickAll(true)">全选</button><button type="button" class="btn sm" onclick="impPickAll(false)">全不选</button><button type="button" class="btn sm" onclick="impPickNew()">仅未安装</button><span id="impPickCnt" style="opacity:.7;margin-left:auto"></span>';
+ box.appendChild(tb);
+ var list=document.createElement('div');list.style.cssText='overflow:auto;padding:0 10px 6px;flex:1;min-height:120px;-webkit-overflow-scrolling:touch';
+ IMP_PENDING.forEach(function(it,idx){
+  var row=document.createElement('label');row.style.cssText='display:flex;gap:9px;align-items:flex-start;padding:7px 8px;border-radius:8px;cursor:pointer';
+  row.onmouseenter=function(){row.style.background=dark?'#232c37':'#f2f5f9'};
+  row.onmouseleave=function(){row.style.background='transparent'};
+  var cb=document.createElement('input');cb.type='checkbox';cb.checked=!it.installed;cb.setAttribute('data-idx',String(idx));cb.style.cssText='margin-top:2px;width:16px;height:16px;flex:0 0 auto;accent-color:#3a7bd5';cb.onchange=impPickRefresh;
+  row.appendChild(cb);
+  var tx=document.createElement('div');tx.style.cssText='min-width:0;flex:1';
+  var badge=it.type?' <span class="tbadge '+esc(it.type)+'">'+(it.type==='layout'?'布局':'配色')+'</span>':'';
+  var inst=it.installed?' <span class="chip def">已安装·重新导入将覆盖</span>':'';
+  var parts=[fmtSize(it.size)];
+  if(it.rel){var dir=it.rel.split('/').slice(0,-1).join(' / ');if(dir)parts.push(dir)}
+  if(it.author)parts.push(it.author);
+  tx.innerHTML='<div style="font-weight:600;line-height:1.35">'+esc(it.name)+badge+inst+'</div><div style="font-size:11.5px;opacity:.68;margin-top:2px;word-break:break-all">'+esc(parts.join(' · '))+'</div>';
+  row.appendChild(tx);
+  list.appendChild(row);
+ });
+ box.appendChild(list);
+ var ft=document.createElement('div');ft.style.cssText='display:flex;justify-content:flex-end;gap:8px;padding:10px 16px 14px;flex-wrap:wrap';
+ var cancel=document.createElement('button');cancel.type='button';cancel.className='btn';cancel.textContent='取消';cancel.onclick=impClosePicker;
+ var go=document.createElement('button');go.type='button';go.id='impPickGo';go.className='btn pri';go.onclick=impCommit;
+ ft.appendChild(cancel);ft.appendChild(go);box.appendChild(ft);
+ d.appendChild(box);
+ d.addEventListener('click',function(e){if(e.target===d)impClosePicker()});
+ document.body.appendChild(d);
+ impPickRefresh();
+}
+function impCommit(){
+ var d=document.getElementById('impPick');if(!d)return;
+ var go=document.getElementById('impPickGo');if(!go||go._busy)return;
+ var picks=[];
+ d.querySelectorAll('input[type=checkbox][data-idx]').forEach(function(c){
+  if(c.checked){var it=IMP_PENDING[parseInt(c.getAttribute('data-idx'),10)];if(it)picks.push([it._sid,it.id])}
+ });
+ if(!picks.length){toast('请先勾选要导入的主题');return}
+ go._busy=true;go.disabled=true;go.textContent='批量导入中…（'+picks.length+' 个，请稍候）';
+ fetch('/api/themes/import?commit=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({picks:picks})})
  .then(function(r){return r.json()}).then(function(r){
-  btn.disabled=false;btn.textContent='📥 导入本地主题';inp.value='';
-  if(!r.ok){toast(r.error||'导入失败');return}
-  applyResult(r);
-  var msg='已导入并安装：'+(r.name||r.file)+'（解压 '+(r.count||0)+' 个文件到 '+r.dest+'）';
-  if(!r.setting_ok)msg+='；但主题设置写入失败：'+(r.setting_error||'');
-  else if(r.reloaded)msg+='；掌机主菜单已立即刷新';
+  go._busy=false;
+  if(!r||!r.ok){go.disabled=false;impPickRefresh();toast((r&&r.error)||'批量导入失败');return}
+  impClosePicker();applyResult(r);
+  var ok=r.installed||0,f=r.failed||0;
+  var msg='批量导入完成：已安装 '+ok+' 个主题'+(f?('，失败 '+f+' 个（可重新上传重试）'):'');
+  if(r.name)msg+='；已应用：'+r.name;
+  if(r.setting_ok&&r.reloaded)msg+='；掌机主菜单已立即刷新';
+  else if(!r.setting_ok&&r.setting_error)msg+='；但写入主题设置失败：'+r.setting_error;
   toast(msg);
- }).catch(function(e){btn.disabled=false;btn.textContent='📥 导入本地主题';inp.value='';toast('导入失败：'+e)});
+ }).catch(function(e){go._busy=false;go.disabled=false;impPickRefresh();toast('批量导入失败：'+((e&&e.message)||e))});
+}
+function importFiles(inp){
+ var fs=[];for(var i=0;i<(inp.files?inp.files.length:0);i++)fs.push(inp.files[i]);
+ if(!fs.length)return;
+ var good=[],bad=[];
+ fs.forEach(function(f){
+  if(!/\.zip$/i.test(f.name))bad.push('「'+f.name+'」不是 .zip');
+  else if(f.size>64*1024*1024)bad.push('「'+f.name+'」超过 64 MB');
+  else good.push(f);
+ });
+ if(!good.length){toast('只能导入不超过 64 MB 的 .zip 主题包');inp.value='';return}
+ var btn=document.getElementById('btnImport');btn.disabled=true;
+ var groups=[],singles=[],errs=[],idx=0;
+ function step(){
+  if(idx>=good.length)return Promise.resolve();
+  var f=good[idx];idx++;
+  btn.textContent=good.length>1?('上传解析 '+idx+'/'+good.length+'…'):'上传解析中…';
+  return fetch('/api/themes/import?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f})
+   .then(function(r){return r.json()}).then(function(r){
+    if(!r||!r.ok){errs.push('「'+f.name+'」'+((r&&r.error)||'导入失败'));return}
+    if(r.need_select){groups.push({sid:r.sid,name:f.name,items:r.items||[]});applyResult(r);return}
+    applyResult(r);singles.push(r);
+   }).catch(function(e){errs.push('「'+f.name+'」'+((e&&e.message)||e))});
+ }
+ var chain=good.reduce(function(p){return p.then(step)},Promise.resolve());
+ chain.then(function(){
+  btn.disabled=false;btn.textContent='📥 导入本地主题';inp.value='';
+  if(groups.length){
+   if(singles.length||errs.length)toast('已直接导入 '+singles.length+' 个主题'+(errs.length?('，失败 '+errs.length+' 个'):'')+'；另有合集包待勾选导入');
+   impOpenPicker(groups);return;
+  }
+  if(good.length===1&&singles.length===1&&!errs.length){
+   var r=singles[0];
+   var msg='已导入并安装：'+(r.name||r.file)+'（解压 '+(r.count||0)+' 个文件到 '+r.dest+'）';
+   if(!r.setting_ok)msg+='；但主题设置写入失败：'+(r.setting_error||'');
+   else if(r.reloaded)msg+='；掌机主菜单已立即刷新';
+   toast(msg);return;
+  }
+  var msg='批量导入完成：成功 '+singles.length+' 个'+(errs.length?('，失败 '+errs.length+' 个'):'')+(bad.length?('，跳过 '+bad.length+' 个'):'');
+  if(errs.length)msg+='（'+errs[0]+'）';else if(bad.length)msg+='（'+bad[0]+'）';
+  toast(msg);
+ });
 }
 function themeToggle(){
  var d=document.documentElement.classList.toggle('dark');
