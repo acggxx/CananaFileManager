@@ -19,6 +19,7 @@ RNDS_STORE_PLATFORM=banana），所以校验、布局与掌机菜单里的 Store
   /api/store/icon?id=...     应用图标（商店缓存或在线拉取）
   /api/store/shot?id=...&i=0 应用截图
 """
+import concurrent.futures
 import hashlib
 import html
 import json
@@ -47,9 +48,30 @@ CATALOG_CACHE = os.path.join(STORE_DATA, "catalog.json")
 LATEST_CACHE = os.path.join(STORE_DATA, "latest.json")
 PACKAGED_CATALOG = "/usr/share/banana/apps/store/catalog.json"
 STORE_CATALOG_PAGE = "https://github.com/zjz1012/BananaLinux/tree/china-edition"
-DEFAULT_CATALOG_URL = os.environ.get("CFM_STORE_CATALOG_URL") or (
-    "https://raw.githubusercontent.com/zjz1012/BananaLinux/china-edition/store/catalog.json")
-RAW_BASE = os.environ.get("CFM_STORE_RAW") or DEFAULT_CATALOG_URL.rsplit("/", 1)[0]
+# 国区目录强定位：原始目录 + 中文汉化目录，都固定在 china-edition 分支，
+# 不受系统内置商店刷新时写入 /data/store/data/catalog.json 的上游地址影响。
+CN_CATALOG_URL = "https://raw.githubusercontent.com/zjz1012/BananaLinux/china-edition/store/catalog.json"
+CN_CATALOG_ZH_URL = "https://raw.githubusercontent.com/zjz1012/BananaLinux/china-edition/store/catalog.zh-CN.json"
+DEFAULT_CATALOG_URL = CN_CATALOG_URL
+RAW_BASE = "https://raw.githubusercontent.com/zjz1012/BananaLinux/china-edition/store"
+# 随应用发布的国区目录权威副本：掌机网络不通时也用它，绝不会被内置商店改写。
+CN_CATALOG_LOCAL = os.path.join(SELF_DIR, "store-catalog", "catalog.json")
+CN_CATALOG_ZH_LOCAL = os.path.join(SELF_DIR, "store-catalog", "catalog.zh-CN.json")
+# CFM 自己的目录工作副本（含中文汉化），CLI 从这里读，独立于系统商店缓存。
+CN_WORK_DIR = os.path.join(CACHE_DIR, "cn-catalog")
+CN_WORK_CATALOG = os.path.join(CN_WORK_DIR, "catalog.json")
+CN_WORK_LATEST = os.path.join(CN_WORK_DIR, "latest.json")
+# 拉目录的镜像：掌机直连 raw.githubusercontent.com 常超时 / 被限流，
+# 这些镜像实测 0.5~2s 可取到同一份国区目录（内容 sha 一致）。
+CN_MIRRORS = [
+    lambda u: "https://gh-proxy.com/" + u,
+    lambda u: "https://cdn.jsdelivr.net/gh/zjz1012/BananaLinux@china-edition/store/"
+              + u.rsplit("/", 1)[-1],
+    lambda u: "https://ghfast.top/" + u,
+    lambda u: "https://fastly.jsdelivr.net/gh/zjz1012/BananaLinux@china-edition/store/"
+              + u.rsplit("/", 1)[-1],
+    lambda u: u,
+]
 API_TEMPLATE = os.environ.get("CFM_STORE_API") or "https://api.github.com/repos/{repo}/releases?per_page=100"
 DOWNLOAD_TEMPLATE = os.environ.get("CFM_STORE_DOWNLOAD") or "https://github.com/{repo}/releases/download/{tag}/{asset}"
 DEFAULT_MIRRORS = ["https://gh-proxy.com/", "https://ghfast.top/"]
@@ -115,7 +137,14 @@ def _find_cli():
 def _cli_env(extra=None):
     e = dict(os.environ)
     e["RNDS_STORE_PLATFORM"] = "banana"
-    e["RNDS_STORE_CATALOG"] = DEFAULT_CATALOG_URL
+    # 让 CLI 读 CFM 的国区工作副本（本地 file://），不再从被内置商店改写的
+    # /data/store/data/catalog.json 读取，也不再直连 GitHub 拉目录。
+    e["RNDS_STORE_CATALOG"] = _file_url(CN_WORK_CATALOG)
+    e["RNDS_STORE_DATA"] = CN_WORK_DIR
+    e["RNDS_STORE_RAW"] = RAW_BASE
+    # 版本检查的 GitHub API 也走镜像（实测 0.8s），避开掌机直连 20s 超时 / 403 限流
+    e["RNDS_STORE_API"] = os.environ.get("CFM_STORE_API") or (
+        "https://gh-proxy.com/https://api.github.com/repos/{repo}/releases?per_page=100")
     e["PYTHONIOENCODING"] = "utf-8"
     e["PYTHONUNBUFFERED"] = "1"
     if extra:
@@ -180,16 +209,193 @@ def _fail_zh(msg):
     return msg
 
 
+def _file_url(path):
+    return "file://" + urllib.parse.quote(os.path.abspath(path), safe="/")
+
+
+def _valid_catalog(d):
+    return isinstance(d, dict) and isinstance(d.get("apps"), list) and bool(d["apps"])
+
+
+def _mirror_raw(url):
+    """把直连 raw.githubusercontent.com 的绝对地址改走 gh-proxy 镜像。
+
+    目录里少数应用（如 pixelado-party）的图标 / 截图是绝对 raw URL，掌机直连会
+    fetch(timeout=30) 卡满 30s；改走镜像后 CLI 的 media_for 与 CFM 自己的图标接口
+    都能秒取。相对路径不动（由 RAW_BASE 解析到国区 raw base）。
+    """
+    if isinstance(url, str) and url.startswith("https://raw.githubusercontent.com/"):
+        return "https://gh-proxy.com/" + url
+    return url
+
+
+def _merge_zh(catalog, zh):
+    """把中文汉化目录（按 id 索引的 summary/description）叠加到应用条目，并把绝对 raw URL 改走镜像。"""
+    if not isinstance(catalog, dict):
+        return catalog
+    for a in catalog.get("apps", []):
+        if not isinstance(a, dict):
+            continue
+        if isinstance(zh, dict):
+            t = zh.get(a.get("id"))
+            if isinstance(t, dict):
+                for k in ("summary", "description", "name"):
+                    if t.get(k):
+                        a[k] = t[k]
+        if a.get("icon"):
+            a["icon"] = _mirror_raw(a["icon"])
+        if isinstance(a.get("screenshots"), list):
+            a["screenshots"] = [_mirror_raw(x) for x in a["screenshots"]]
+        rel = a.get("release")
+        if isinstance(rel, dict) and rel.get("url"):
+            rel["url"] = _mirror_raw(rel["url"])
+    return catalog
+
+
+def _catalog_source():
+    """当前目录来自哪里，给页面显示。"""
+    try:
+        with open(CN_WORK_CATALOG, encoding="utf-8") as f:
+            d = json.load(f)
+        return d.get("_source") or "国区 china-edition"
+    except Exception:
+        return "国区 china-edition"
+
+
+def _write_cn_catalog(d, source):
+    """把（已合并中文的）国区目录写到 CFM 工作副本，供 CLI 与页面共用。"""
+    try:
+        os.makedirs(CN_WORK_DIR, exist_ok=True)
+        d = dict(d)
+        d["_from"] = DEFAULT_CATALOG_URL
+        d["_source"] = source
+        tmp = CN_WORK_CATALOG + ".tmp-%d" % os.getpid()
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, CN_WORK_CATALOG)
+        return True
+    except OSError:
+        return False
+
+
+def _fetch_cn_catalog(timeout=8):
+    """从镜像快速拉取国区原始目录 + 中文汉化目录，合并后写工作副本。
+
+    返回 (ok, source, error)。优先 gh-proxy / jsDelivr（掌机实测 0.5~2s），
+    直连 raw 放最后兜底；两个文件互相独立，中文缺失不影响原始目录使用。
+    """
+    def get_one(url):
+        for mk in CN_MIRRORS:
+            u = mk(url)
+            b = _fetch(u, timeout=timeout, limit=8 << 20)
+            if b:
+                try:
+                    d = json.loads(b.decode("utf-8", "replace"))
+                    return d, u
+                except Exception:
+                    pass
+        return None, ""
+
+    cat, src = get_one(CN_CATALOG_URL)
+    if not _valid_catalog(cat):
+        return False, "", "国区目录所有下载源均不可用"
+    zh, _ = get_one(CN_CATALOG_ZH_URL)
+    merged = _merge_zh(cat, zh)
+    merged["_zh"] = bool(zh)
+    if not _write_cn_catalog(merged, src):
+        return False, "", "无法写入本地目录副本"
+    # 目录来自镜像时，绝对路径图标/截图走国区 raw base；镜像地址只用于拉目录 JSON。
+    return True, src, ""
+
+
+def _ensure_cn_catalog(background=True):
+    """确保有可用的国区工作副本：优先在线拉最新，失败则用随包权威副本。"""
+    ok, src, err = _fetch_cn_catalog(timeout=6 if background else 10)
+    if ok:
+        return True, src
+    # 回退到随应用发布的权威副本
+    try:
+        with open(CN_CATALOG_LOCAL, encoding="utf-8") as f:
+            cat = json.load(f)
+        try:
+            with open(CN_CATALOG_ZH_LOCAL, encoding="utf-8") as f:
+                zh = json.load(f)
+        except Exception:
+            zh = None
+        if _valid_catalog(cat):
+            merged = _merge_zh(cat, zh)
+            merged["_zh"] = bool(zh)
+            if _write_cn_catalog(merged, "随包国区目录副本"):
+                return True, "随包国区目录副本"
+    except Exception:
+        pass
+    return False, err
+
+
 def _load_catalog():
-    for p in (CATALOG_CACHE, PACKAGED_CATALOG):
+    """只读 CFM 的国区工作副本，绝不再读可能被内置商店改写成上游的地址。"""
+    for p in (CN_WORK_CATALOG, CN_CATALOG_LOCAL):
         try:
             with open(p, encoding="utf-8") as f:
                 d = json.load(f)
-            if isinstance(d, dict) and isinstance(d.get("apps"), list):
+            if _valid_catalog(d):
                 return d
         except Exception:
             pass
     return {"apps": []}
+
+
+def _fetch_release_cache(timeout=10):
+    """并行预取各 repo 的 releases 到 CN_WORK_DIR/api/<repo>.json，供 CLI 读本地文件。
+
+    CLI 的 resolve() 原本对每个 repo 串行访问 GitHub API（掌机 20s 超时 / 403 限流，
+    15 个应用能拖到 80s）。这里用镜像 + 多线程并发拉好，CLI 只需读本地 JSON。
+    返回 (api_template, ok_count, total)。repo 名含 '/' 时编码进文件名。
+    """
+    api_dir = os.path.join(CN_WORK_DIR, "api")
+    try:
+        os.makedirs(api_dir, exist_ok=True)
+    except OSError:
+        return None, 0, 0
+    repos = set()
+    for a in _load_catalog().get("apps", []):
+        rel = (a or {}).get("release") or {}
+        if rel.get("github"):
+            repos.add(rel["github"])
+    if not repos:
+        return None, 0, 0
+
+    def one(repo):
+        # CLI 用 API.format(repo=repo)，文件名须是 <repo>.json（repo 含 '/' 即子目录）
+        fn = os.path.join(api_dir, repo + ".json")
+        if os.path.isfile(fn) and os.path.getsize(fn) > 64:
+            return True
+        urls = [
+            "https://gh-proxy.com/https://api.github.com/repos/%s/releases?per_page=100" % repo,
+            "https://api.github.com/repos/%s/releases?per_page=100" % repo,
+        ]
+        for u in urls:
+            b = _fetch(u, timeout=timeout, limit=12 << 20)
+            if b:
+                try:
+                    d = json.loads(b.decode("utf-8", "replace"))
+                    if isinstance(d, list):
+                        os.makedirs(os.path.dirname(fn), exist_ok=True)
+                        tmp = fn + ".tmp-%d" % os.getpid()
+                        with open(tmp, "w", encoding="utf-8") as f:
+                            json.dump(d, f, ensure_ascii=False)
+                        os.replace(tmp, fn)
+                        return True
+                except Exception:
+                    pass
+        return False
+
+    ok = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
+        for r in ex.map(one, sorted(repos)):
+            if r:
+                ok += 1
+    return _file_url(api_dir) + "/{repo}.json", ok, len(repos)
 
 
 def _catalog_map():
@@ -221,7 +427,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.10"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.11"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -231,7 +437,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
         except Exception:
             pass
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.10"})
+        req = urllib.request.Request(url, headers={"User-Agent": "CananaFileManager/1.0.11"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read(limit + 1)
             return data if len(data) <= limit else None
@@ -829,7 +1035,7 @@ def _curl_download(url, dest, total, source, timeout=1800, cancel_evt=None):
     except OSError:
         pass
     cmd = ["curl", "-fSL", "--connect-timeout", "6", "--speed-time", "25", "--speed-limit", "2048",
-           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.10", "-o", tmp, url]
+           "--max-time", str(timeout), "-A", "CananaFileManager/1.0.11", "-o", tmp, url]
     kw = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
     if os.name == "posix":
         kw["start_new_session"] = True
@@ -1003,7 +1209,19 @@ def _job_worker_main(action, cmd, ident="", cancel_evt=None):
     dl_t0 = 0.0
     if action == "refresh":
         old_latest = _snapshot_latest()
-        _job_add_step("info", "正在连接 GitHub 检查各应用版本…（网络慢时可能要等一两分钟）")
+        _job_add_step("info", "正在从国区 china-edition 拉取商店目录（镜像加速）…")
+        ok_cat, cat_src = _ensure_cn_catalog(background=False)
+        if ok_cat:
+            _job_add_step("info", "国区目录已就绪（%s，含中文汉化）" % cat_src)
+        else:
+            _job_add_step("warn", "在线目录暂不可用，已使用随包国区目录副本")
+        _job_add_step("info", "正在检查各应用最新版本（并行加速）…")
+        api_tpl, rel_ok, rel_total = _fetch_release_cache(timeout=8)
+        if api_tpl and rel_ok:
+            extra_env = {"RNDS_STORE_API": api_tpl}
+            _job_add_step("info", "已缓存 %d/%d 个仓库的版本信息，本地快速比对" % (rel_ok, rel_total))
+        else:
+            _job_add_step("warn", "部分仓库版本信息不可用，保留原有缓存")
     elif action in ("install", "update") and ident:
         app = _catalog_map().get(ident) or {}
         have, expect = "", 0
@@ -1400,6 +1618,10 @@ def api_list():
 def api(path, q):
     """返回 (code, content_type, body) 或 None。"""
     try:
+        if path.startswith("/api/store/"):
+            # 按需准备国区工作副本（只读本地，毫秒级）；刷新按钮会再走在线镜像更新
+            if not os.path.isfile(CN_WORK_CATALOG):
+                _ensure_cn_catalog(background=True)
         if path == "/api/store/list":
             return api_list()
         if path == "/api/store/icon":
@@ -1587,7 +1809,7 @@ html.dark header .wk.onwarn{background:#4a3a0f;border-color:#6b5416;color:#ffe9b
 <div class="card hero">
  <div>
   <h2>🛒 商店管理</h2>
-  <div class="hint">管理掌机上的商店应用；在线目录来自 BananaLinux 仓库 <a href="https://github.com/zjz1012/BananaLinux/tree/china-edition" target="_blank" rel="noopener">zjz1012/BananaLinux · china-edition</a> 的商店应用目录。安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再走直连，下载时实时显示进度与速度；校验与安装交给掌机自带的商店管理器完成。</div>
+  <div class="hint">管理掌机上的商店应用；在线目录<b>固定</b>为 BananaLinux 仓库 <a href="https://github.com/zjz1012/BananaLinux/tree/china-edition" target="_blank" rel="noopener">zjz1012/BananaLinux · china-edition</a> 的国区商店目录（catalog.json），并自动叠加中文汉化（catalog.zh-CN.json），不受系统内置商店刷新影响。刷新走 GitHub 镜像加速（gh-proxy / jsDelivr / ghfast），几秒内完成；网络不通时用随应用发布的国区目录副本。安装包优先走 GitHub 镜像（gh-proxy.com → ghfast.top），不通再走直连；校验与安装交给掌机自带的商店管理器完成。</div>
   <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  </div>
  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">

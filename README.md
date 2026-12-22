@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.10**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.11**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -128,7 +128,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.10.tar.gz -C /data
+tar xzf CananaFileManager-1.0.11.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -145,7 +145,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.10
+python3 tools/make-local-package.py 1.0.11
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -153,10 +153,10 @@ python3 tools/make-local-package.py 1.0.10
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.10
+python3 tools/make-store-package.py 1.0.11
 ```
 
-输出 `dist/CananaFileManager-1.0.10-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.11-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -167,7 +167,7 @@ python3 tools/make-store-package.py 1.0.10
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.10`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.11`
 
 ## 安全
 
@@ -220,6 +220,7 @@ docs/screenshots/           中文界面截图
 - **1.0.8**（CFM 纯中文独立版）— 主题下载改为**队列串行**：连续点多个「⬇ 下载 ZIP」按点击顺序逐个下载（按钮依次显示「⏳ 排队中… / ⬇ 下载中…」，在线列表上方显示“下载队列：下载中 1 个，排队 N 个”，全部结束提示成功 / 失败数量），不再并发把掌机网络和临时文件挤爆导致下载失败；服务端同样加锁串行（多标签页 / 多设备同时点也会排队），每个下载用唯一临时文件，开始前清掉同名残留临时片，15 分钟以上的遗留临时片自动清理；在线索引 180 秒内直接用缓存（点「刷新在线列表」仍强制联网），每次下载不再重新拉一遍索引；curl 加连接超时（15 秒）与低速超时（30 秒低于 2 KB/s 放弃）、单次下载限时 180 秒，避免卡死的下载把队列堵住。
 - **1.0.9**（CFM 纯中文独立版）— 修复大容量主题下载不下来（BlGlass Dark / BlGlass Light 约 2.7 MB、BlPlaza Light 约 940 KB）：① 下载强制走 HTTP/1.1 + IPv4（掌机到 GitHub Pages 的 HTTP/2 经常直接断流，日志/测试里大量 `curl 28/35/56`）；② 单次下载限时从 180 秒放宽到 600 秒（大包慢网要几分钟），仍保留连接 10 秒超时 + 30 秒低于 512 B/s 的低速放弃；③ **断点续传**：临时文件固定为 `<主题包>.part`，下载中断后自动保留，自动重试最多 12 轮（直连优先、镜像补位），每次从已有字节用 `curl -C -` 接着下；失败时提示「已下载 x / y，再点一次会从断点继续」，手动再点也能续传，下载完成后校验大小与 sha256，损坏则重下；④ 在线索引请求也优先用 HTTP/1.1 + IPv4；直连 GitHub Pages 时每轮换一个官方 Fastly 节点（`--resolve` 到 185.199.110.153 / 185.199.108.153 / 185.199.109.153 / 185.199.111.153，再回默认 DNS），掌机 DNS 分到慢节点或连不上时会自动换节点续传（可用 `CFM_THEME_IPS` 覆盖节点列表）；也支持走局域网电脑代理：在 `data/theme-proxy.txt` 写一行代理地址（如 `http://192.168.5.19:7890`，电脑 Clash 需开启「允许局域网连接」）或设环境变量 `CFM_THEME_PROXY`，配了之后偶数轮先走代理、奇数轮直连兜底（实测经电脑代理约 100 KB/s，2.7 MB 主题约 30 秒）；⑤ 网页端头部统一按主题管理页排版：文件管理 / 游戏管理 / 商店管理当前页改「标签」样式，导航与防休眠、深浅色按钮的字号 / 间距 / 断点一致，深浅色按钮统一显示「🌙 深色 / ☀ 浅色」；⑥ 本地主题库改为和在线主题一样的卡片网格排版（预览图 + 名称 / 类型 / 版本大小 + 说明 + 操作按钮）。。
 - **1.0.10**（CFM 纯中文独立版）— 主题下载支持**多源切换**：读取 BananaThemes 索引新增的 `mirrors` 备用下载地址（如 GitHub Releases 资产），下载仍以主源 GitHub Pages 为先，主源连接失败 / 中断 / 停滞时自动切换备用源，并从已下载的断点用 `curl -C -` 续传（各源是同一份主题包，下完统一校验大小 + sha256）；旧版前置镜像只在主源与备用源都没进展时兜底；兼容没有 `mirrors` 的旧索引，主题管理页说明同步更新。
+- **1.0.11**（CFM 纯中文独立版）— 商店目录**强定位国区**：在线目录固定为 zjz1012/BananaLinux `china-edition` 分支的 `catalog.json`，自动叠加中文汉化 `catalog.zh-CN.json`（summary/description），随应用内置一份权威目录副本。CFM 改用独立的目录工作副本，系统内置商店刷新时被改写成上游地址的 `/data/store/data/catalog.json` 不再影响网页端。刷新改为走 GitHub 镜像（gh-proxy / jsDelivr / ghfast，掌机实测 0.5~2s）拉目录与检查版本（API 也走镜像避开 403 限流 / 20s 超时），几秒内完成；网络不通时自动回退随包国区副本，不再出现「刷新商店列表失败、保留缓存」。
 - 主题管理本地主题库每行加预览图：先在在线索引里按主题匹配 BananaThemes 的预览截图（加载失败自动降级），没有就在主题 ZIP 包里找合适的图（主界面截图 / 背景图 / logo；新增 `/api/themes/preview` 直接读 ZIP 内图片）。
 - 主题管理把「📦 本地主题库」和「🌐 在线主题」改成顶部标签页切换（带数量），不再上下同时铺开，默认显示本地主题库并记住上次选择。
 
