@@ -14,9 +14,16 @@ transfer.pid 在合盖时仍会进入休眠流程——插着电时还会 SIGSTO
 - 最后一个持有者释放时恢复 game.pid 与 transfer.pid；
 - 进程异常退出留下的过期标记由 reap() 清理并恢复。
 状态都在 /run/banana/awake-holds（tmpfs），重启自动清空。
+
+LoongOS（迷你龙）没有 bananad：开关状态改存到 CFM_DIR/run/awake-holds，
+并由一个后台守护线程在有防休眠开关时，每 20 秒往手柄 evdev 设备注入一次
+ABS_HAT0X 脉冲，刷新 loong_power 的息屏/休眠计时（LoongOS 靠按键活动续期）。
 """
+import glob
 import json
 import os
+import struct
+import threading
 import time
 
 try:
@@ -26,7 +33,20 @@ except Exception:          # Windows 本地测试用
 
 TAG = "cananafilemanager"  # 本应用目录 / 磁贴名（小写），用来确认 game.pid 是本应用
 
-RUN_DIR = os.environ.get("BANANA_RUN_DIR") or "/run/banana"
+def _default_run_dir():
+    env = os.environ.get("BANANA_RUN_DIR")
+    if env:
+        return env
+    if os.path.isdir("/run/banana"):
+        return "/run/banana"
+    base = (os.environ.get("CFM_DIR")
+            or ("/userdata/CananaFileManager" if os.path.isdir("/userdata") else None)
+            or os.path.join(os.path.expanduser("~"), ".cfm"))
+    return os.path.join(base, "run")
+
+
+RUN_DIR = _default_run_dir()
+IS_BANANA = (RUN_DIR == "/run/banana")
 HOLD_DIR = os.path.join(RUN_DIR, "awake-holds")
 LOCK_FILE = os.path.join(HOLD_DIR, "lock")
 GAME_PID = os.path.join(RUN_DIR, "game.pid")
@@ -34,6 +54,8 @@ TRANSFER_PID = os.path.join(RUN_DIR, "transfer.pid")
 SAVED_GAME = os.path.join(HOLD_DIR, "game.saved")
 OWNED_TP = os.path.join(HOLD_DIR, "transfer.owned")
 STATE_FILE = os.path.join(HOLD_DIR, "awake.json")
+INJECT_TS = os.path.join(HOLD_DIR, "inject.ts")   # 最近一次注入手柄脉冲的时间（菜单据此忽略自己注入的帽轴事件）
+INJECT_INTERVAL = 20.0                            # 秒；LoongOS 自动息屏最短 30 秒，20 秒续一次足够
 # 防休眠倒计时选项（秒）：10 / 20 / 30 分钟，0 = 不限时
 LIMITS = (600, 1200, 1800, 0)
 DEFAULT_LIMIT = 600
@@ -90,6 +112,13 @@ def _alive(pid, start=""):
 
 
 def available():
+    if IS_BANANA:
+        return os.path.isdir(RUN_DIR)
+    try:
+        if not os.path.isdir(RUN_DIR):
+            os.makedirs(RUN_DIR, mode=0o700, exist_ok=True)
+    except OSError:
+        pass
     return os.path.isdir(RUN_DIR)
 
 
@@ -157,7 +186,7 @@ def _holders_locked():
 
 
 def _ensure_locked(holders):
-    if not holders:
+    if not holders or not IS_BANANA:
         return
     # 1) 把本应用的 game.pid 暂时挪走，让 bananad 的 transfer_hold() 认 transfer.pid
     try:
@@ -186,6 +215,8 @@ def _ensure_locked(holders):
 
 
 def _restore_locked():
+    if not IS_BANANA:
+        return
     if os.path.exists(SAVED_GAME):
         pid, start = _parse(_read(SAVED_GAME))
         try:
@@ -291,6 +322,7 @@ def _drop_all_holds_locked():
 
 def get_state():
     """读取共享防休眠状态；到点自动关闭并清掉全部持有标记。"""
+    ensure_keeper()
     def go():
         raw = _state_read_locked()
         now = time.time()
@@ -308,6 +340,7 @@ def get_state():
 
 def set_state(on, limit=None, by="", reason=None):
     """设置共享防休眠开关：on=True 打开/改倒计时（重置计时）；on=False 统一关闭并清掉两端保持。"""
+    ensure_keeper()
     def go():
         raw = _state_read_locked()
         now = time.time()
@@ -332,6 +365,7 @@ def set_state(on, limit=None, by="", reason=None):
 
 def touch(by=""):
     """有操作 / 传输时续期倒计时（only limit>0）；by 记录最近操作来源。"""
+    ensure_keeper()
     def go():
         raw = _state_read_locked()
         now = time.time()
@@ -346,6 +380,7 @@ def touch(by=""):
 
 def acquire(owner):
     """登记 / 续期一个防休眠持有者；成功返回 True。"""
+    ensure_keeper()
     def go():
         try:
             pid, start = os.getpid(), _starttime(os.getpid())
@@ -384,6 +419,96 @@ def active_count():
     return int(n or 0)
 
 
+# ---------- LoongOS 续期：往手柄 evdev 注入一次无害的帽轴脉冲 ----------
+def _find_gamepad_evdev():
+    for e in sorted(glob.glob("/sys/class/input/event*")):
+        try:
+            dev = os.path.join(e, "device")
+            with open(os.path.join(dev, "name"), encoding="utf-8", errors="replace") as f:
+                name = f.read().strip().lower()
+            if not any(k in name for k in ("gamepad", "joypad", "joystick", "game pad")):
+                continue
+            has_hat = False
+            try:
+                with open(os.path.join(dev, "capabilities", "abs"), encoding="utf-8") as f:
+                    toks = f.read().strip().split()
+                if toks:
+                    has_hat = bool(int(toks[0], 16) & 0x30000)   # ABS_HAT0X(16)/ABS_HAT0Y(17)
+            except (OSError, ValueError):
+                pass
+            if has_hat:
+                return "/dev/input/" + os.path.basename(e)
+        except OSError:
+            pass
+    return ""
+
+
+def _hat_pulse(dev):
+    """注入一次 ABS_HAT0X 按下-松开，让 loong_power 的 ScreenLock::resetTimer 续期。"""
+    fd = os.open(dev, os.O_RDWR | os.O_NONBLOCK)
+    try:
+        syn = struct.pack("@llHHi", 0, 0, 0, 0, 0)
+        os.write(fd, struct.pack("@llHHi", 0, 0, 3, 0x10, 1))
+        os.write(fd, syn)
+        time.sleep(0.06)
+        os.write(fd, struct.pack("@llHHi", 0, 0, 3, 0x10, 0))
+        os.write(fd, syn)
+    finally:
+        os.close(fd)
+
+
+def _inject_ts():
+    try:
+        with open(INJECT_TS, encoding="utf-8") as f:
+            return float(f.read().strip())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def inject_recent(window=1.5, now=None):
+    """最近 window 秒内是不是我们刚注入的帽轴脉冲（菜单用来忽略自己的注入）。"""
+    now = time.time() if now is None else now
+    ts = _inject_ts()
+    return ts > 0 and 0.0 <= (now - ts) <= window
+
+
+_KEEPER_LOCK = threading.Lock()
+_KEEPER_STARTED = [False]
+
+
+def ensure_keeper():
+    """LoongOS 下启动（一次）后台续期线程：防休眠开着时每 20 秒注入一次脉冲。"""
+    if IS_BANANA:
+        return
+    with _KEEPER_LOCK:
+        if _KEEPER_STARTED[0]:
+            return
+        _KEEPER_STARTED[0] = True
+
+    def loop():
+        dev = ""
+        while True:
+            try:
+                st = get_state()
+                if st.get("on"):
+                    now = time.time()
+                    if now - _inject_ts() >= INJECT_INTERVAL:
+                        if not dev or not os.path.exists(dev):
+                            dev = _find_gamepad_evdev()
+                        if dev:
+                            os.makedirs(HOLD_DIR, mode=0o700, exist_ok=True)
+                            _write_atomic(INJECT_TS, "%.3f" % now)
+                            try:
+                                _hat_pulse(dev)
+                            except OSError:
+                                dev = ""
+            except Exception:
+                pass
+            time.sleep(1.0)
+
+    threading.Thread(target=loop, name="awake-loong-keeper", daemon=True).start()
+
+
 def status():
     """调试 / 自检用：当前持有者数量、game.pid 是否被暂存、transfer.pid 内容。"""
     def go():
@@ -392,5 +517,8 @@ def status():
             "holders": len(holders),
             "game_hidden": os.path.exists(SAVED_GAME) and not os.path.exists(GAME_PID),
             "transfer": _read(TRANSFER_PID),
+            "banana": IS_BANANA,
+            "inject_ts": _inject_ts(),
         }
-    return _with_lock(go) or {"holders": 0, "game_hidden": False, "transfer": ""}
+    return _with_lock(go) or {"holders": 0, "game_hidden": False, "transfer": "",
+                              "banana": IS_BANANA, "inject_ts": _inject_ts()}

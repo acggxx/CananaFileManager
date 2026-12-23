@@ -34,6 +34,14 @@ try:
     import awake as _awake       # 主机端防休眠：让 bananad 的 transfer_hold 认得出（合盖不断连）
 except Exception:
     _awake = None
+if _awake is not None:
+    # 运行环境不支持（例如 /run/banana 不存在且状态目录不可写）时退回本地状态，
+    # 否则 _awake.set_state() 返回默认的「关」会把菜单里的开关/选择每次都重置掉。
+    try:
+        if hasattr(_awake, "available") and not _awake.available():
+            _awake = None
+    except Exception:
+        _awake = None
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 try:
@@ -526,6 +534,19 @@ def date_text(tm):
 BTN_A = 1
 BTN_B = 0
 BTN_Y = 3
+
+
+def _inject_echo(now=None):
+    """刚注入的防休眠帽轴脉冲：菜单要忽略它，不能当成玩家按了方向键。"""
+    if _awake is None:
+        return False
+    fn = getattr(_awake, "inject_recent", None)
+    if not fn:
+        return False
+    try:
+        return bool(fn(1.5, now))
+    except Exception:
+        return False
 
 
 def _joy_evdev_path():
@@ -1461,7 +1482,9 @@ def main():
                         note_activity(now)
                 elif et == getattr(sdl2, "SDL_JOYHATMOTION", -1):
                     hv = event.jhat.value
-                    if modal:
+                    if _inject_echo(now):
+                        pass          # 防休眠后台续期注入的帽轴脉冲，不算玩家输入
+                    elif modal:
                         if hv & sdl2.SDL_HAT_LEFT or hv & sdl2.SDL_HAT_UP:
                             modal_step(-1, now)
                         elif hv & sdl2.SDL_HAT_RIGHT or hv & sdl2.SDL_HAT_DOWN:
@@ -1514,7 +1537,7 @@ def main():
                                 elif ecode in (0x223, 0x221): # BTN_DPAD_RIGHT / DOWN
                                     step = 1
                             elif etyp == 3 and ecode in (0x10, 0x11):   # EV_ABS ABS_HAT0X / ABS_HAT0Y（Loong Gamepad 方向键走帽轴）
-                                if abs(eval_) == 1:
+                                if abs(eval_) == 1 and not _inject_echo(now):
                                     step = -1 if eval_ < 0 else 1
                             if step:
                                 if modal:

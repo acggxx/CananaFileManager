@@ -26,7 +26,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **已移除**：商店管理、主题管理（本分支不包含商店版）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
-- **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（临时接管 `/run/banana/transfer.pid` 与 `game.pid`，合盖也不断连）、下屏署名「Power by acggxx」
+- **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（BananaOS 临时接管 `/run/banana/transfer.pid` 与 `game.pid` 合盖不断连；LoongOS 每 20 秒向手柄 evdev 注入一次帽轴脉冲刷新 loong_power 息屏/休眠计时）、下屏署名「Power by acggxx」
 - **界面**：纯中文、深色主题、窄屏卡片布局
 
 ## 游戏管理
@@ -189,7 +189,7 @@ CananaFileManager/          程序目录（Ports 包里为 cfm_app/）
   media.py                  素材刮削（本地素材包、封面目的地设置界面）
   media_online.py           在线刮削 / 自动刮削（本地 → 掌机 → 在线 三阶段）
   media_dest.py             封面保存目的地（5 种格式解析与持久化）
-  awake.py                  主机端防休眠（BananaOS；LoongOS 下自动跳过）
+  awake.py                  主机端防休眠（BananaOS 走 transfer.pid；LoongOS 走 CFM_DIR/run + evdev 帽轴脉冲续期）
   menu.py                   掌机 SDL2 菜单（KMSDRM / Wayland 自适应）
   start.sh / stop.sh        启停守护进程
   install.sh                BananaOS 一键安装脚本（Ports 包不使用）
