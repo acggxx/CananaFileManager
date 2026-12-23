@@ -529,15 +529,42 @@ BTN_Y = 3
 
 
 def _joy_evdev_path():
-    """找到 retrogame_joypad 对应的 /dev/input/eventX（用来读方向键，SDL 下方向键编号不稳定）。"""
+    """找到手柄对应的 /dev/input/eventX（用来读方向键，SDL 下方向键编号不稳定）。
+
+    BananaOS 的手柄叫 retrogame_joypad，迷你龙 LoongOS 的叫 Loong Gamepad，
+    所以按名字关键字或 ABS_HAT0X/ABS_HAT0Y 能力来认，而不是写死一个名字。
+    """
+    names = ("retrogame_joypad", "loong gamepad", "gamepad", "joypad", "joystick",
+             "xbox", "dualsense", "dualshock", "pro controller")
+    cand = []
     for e in sorted(glob.glob("/sys/class/input/event*")):
         try:
-            with open(os.path.join(e, "device", "name"), encoding="utf-8") as f:
-                if f.read().strip() == "retrogame_joypad":
-                    return "/dev/input/" + os.path.basename(e)
+            dev = os.path.join(e, "device")
+            with open(os.path.join(dev, "name"), encoding="utf-8") as f:
+                name = f.read().strip()
+            low = name.lower()
+            has_hat = False
+            try:
+                with open(os.path.join(dev, "capabilities", "abs"), encoding="utf-8") as f:
+                    toks = f.read().strip().split()
+                if toks:
+                    mask = int(toks[0], 16)
+                    has_hat = bool(mask & 0x30000)     # bit16/17 = ABS_HAT0X/ABS_HAT0Y
+            except (OSError, ValueError):
+                pass
+            if low == "retrogame_joypad":
+                score = 3
+            elif any(k in low for k in names):
+                score = 2
+            elif has_hat:
+                score = 1
+            else:
+                continue
+            cand.append((score, "/dev/input/" + os.path.basename(e)))
         except OSError:
             pass
-    return ""
+    cand.sort(reverse=True)
+    return cand[0][1] if cand else ""
 
 
 def main():
@@ -1480,17 +1507,20 @@ def main():
                         while len(evbuf) >= EV_SIZE:
                             raw, evbuf = evbuf[:EV_SIZE], evbuf[EV_SIZE:]
                             _s, _us, etyp, ecode, eval_ = struct.unpack("llHHi", raw)
+                            step = 0
                             if etyp == 1 and eval_ == 1:      # EV_KEY 按下
                                 if ecode in (0x222, 0x220):   # BTN_DPAD_LEFT / UP
-                                    if modal:
-                                        modal_step(-1, now)
-                                    else:
-                                        note_activity(now)
+                                    step = -1
                                 elif ecode in (0x223, 0x221): # BTN_DPAD_RIGHT / DOWN
-                                    if modal:
-                                        modal_step(1, now)
-                                    else:
-                                        note_activity(now)
+                                    step = 1
+                            elif etyp == 3 and ecode in (0x10, 0x11):   # EV_ABS ABS_HAT0X / ABS_HAT0Y（Loong Gamepad 方向键走帽轴）
+                                if abs(eval_) == 1:
+                                    step = -1 if eval_ < 0 else 1
+                            if step:
+                                if modal:
+                                    modal_step(step, now)
+                                else:
+                                    note_activity(now)
                 except BlockingIOError:
                     pass
                 except OSError:
