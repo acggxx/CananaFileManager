@@ -8,7 +8,7 @@
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
-给掌机用的浏览器文件服务器与游戏管理台。同一个 Wi-Fi 下，电脑或手机的浏览器打开就能浏览、上传、下载、整理掌机里的文件；内置「游戏管理」，可识别 22 个平台的 ROM 并按名称匹配封面，把本地素材（天马 / ES-DE / SaveDeck）里缺的封面补进掌机。纯 Python 3 标准库，一个文件，零依赖，跑在 BananaOS（Anbernic RG DS / RG DS Plus，RK3568）上，任何带 `python3` 的 Linux 也都能跑。
+给掌机用的浏览器文件服务器与游戏管理台。同一个 Wi-Fi 下，电脑或手机的浏览器打开就能浏览、上传、下载、整理掌机里的文件；内置「游戏管理」，可识别 22 个平台的 ROM 并按名称匹配封面，把本地素材（天马 / ES-DE / SaveDeck）里缺的封面补进掌机。纯 Python 3 标准库，零依赖。本分支 **CFM-LOONGOS** 面向迷你龙 Pocket 1（MiniLoong / LoongOS，RK3566），以 Ports 包发布，去掉了商店管理与主题管理，封面刮削目的地支持下拉自选格式；任何带 `python3` 的 Linux 也都能跑。
 
 ```
 http://<掌机IP>:8081/     明文 HTTP，无证书提示，速度更快（推荐）
@@ -17,14 +17,13 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 ## 特性一览
 
-- **双存储卡**：卡1 `/data`、卡2 `/run/sd2`（插卡才显示），顶层随意切换并保留当前目录
+- **双存储**：迷你龙 LoongOS 下卡1 `/mnt/sdcard`、卡2 `/userdata`；BananaOS 下卡1 `/data`、卡2 `/run/sd2`（按 `/loong` 自动识别）
 - **文件管理**：浏览 / 下载 / 多选上传 / 上传文件夹 / 拖拽上传 / 新建 / 重命名 / 删除 / 递归搜索 / 排序 / 多选批量（ZIP、复制、移动、删除）/ 整目录流式 ZIP64 下载 / 机内复制移动粘贴
 - **游戏管理**：22 平台 ROM 识别与封面刮削、本地 ROM 对比与「掌机已有 ROM」两种模式、多文件夹选择、子文件夹勾选弹窗、拖入多文件夹、手动封面、列表 / 封面墙、封面大小切换
-- **主题管理**：在线主题来自 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）「⬇ 下载安装」直接下载到临时目录 → 校验 → 自动解压覆盖到 `/data/banana/themes` → 写入主题设置并立即刷新主菜单（无需重启掌机），压缩包不保存在掌机；「📥 导入本地主题」支持一次选多个主题 ZIP 批量导入，也支持合集包（多级嵌套 ZIP）：上传后列出包内找到的主题，勾选后批量解压覆盖安装（不保留 ZIP），**导入不会自动切换主题**，需在本地主题列表点「应用主题」才生效；本地主题库只读取 `/data/banana/themes` 的主题 JSON 文件（卡片网格 + 在线或已解压文件里的预览图，优先使用主题 JSON 的 `preview` / `preview_bottom` 指定图与 `description` 中文描述）；每个本地主题带「详情」按钮，可查看完整中文说明与上屏 / 下屏双屏预览，「应用主题」只切换主题并立即刷新，「删除」移除该主题的 JSON 与它安装的文件，「恢复默认」还原主题设置并立即生效（保留已安装主题）；连续点多个下载按队列逐个串行安装、断点续传；默认主题 Banana Dusk 随应用预置并自动解压安装、标为「🔒 默认主题」，不能删除
-- **胖头鱼魔改主题包（Edge 3D）**：主题管理「📥 导入本地主题」支持上传 Edge 3D 主题包 ZIP（根目录主题 JSON 带 `edge3d` 标记 + `edge3d/` 负载）：校验包内 `SHA256SUMS.txt` 后安装到 `/data/store/apps/edge-3d` 并注册 Apps 开关，主题库只放入口标记 JSON 与图标（类型显示「魔改」）；导入不自动启用，点「应用主题」直接把掌机主菜单切到 Edge 3D 界面（不写 `theme` 设置），「恢复默认主题」时若正在 Edge 3D 会先切回原版；Edge 3D 运行时应用普通主题会保持 Edge 3D 界面不被打断。
-- **素材刮削 · 在线刮削**：默认先走掌机自带 `banana-scrape` 封面刮削，刮不到的再走在线素材库 API（地址与密钥只在卡上 `banana/cfm_media_online.json` 配置，不入库不显示）兜底；当前是胖头鱼魔改主题（`dsog_*` / `DS Original *`）时解锁 `cart` 实体卡带 / `label` 卡带标签槽位
-- **素材刮削**：页头「🖼 素材刮削」，掌机端直接读卡上素材 zip，给 GB/GBC/GBA/NDS 的 ROM 补**封面 / 实体卡带 / 卡带标签**（`roms/<平台>/media/<box|cart|label>/<ROM名>.<png|jpg>`）；随包索引 `media_index.json.gz`，T1 精确默认勾选、T2/T3 候选人工确认，写入逐文件 fsync + os.sync 落盘
-- **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）
+- **素材刮削 · 在线刮削**：先读卡上素材包 / 本地匹配，仍缺的再走在线素材库 API（地址与密钥只在卡上 `banana/cfm_media_online.json` 配置，不入库不显示）；非香蕉格式下跳过掌机 `banana-scrape` 阶段
+- **封面刮削目的地（自选格式）**：素材刮削页与自动刮削弹窗可下拉选择保存格式：**天马 / LoongOS**（默认，`roms/<平台>/media/<游戏名>/boxFront.<png|jpg>`，跟随 `metadata.pegasus.txt` 的 `assets.box_front`）、**香蕉引擎**（`media/<槽位>/<ROM名>`）、**SaveDeck**（`media/<游戏名>/cover.<png|jpg>`，跟随 `savedeck.toml` 的 `cover`）、**ES-DE**（`ES-DE/downloaded_media/<系统>/covers|marquees/<ROM名>`）、**自选目录**（支持 `{sys}` `{folder}` `{slot}` 占位）；配置保存在 `CFM_DIR/cfm_media_dest.json`
+- **素材刮削**：页头「🖼 素材刮削」，掌机端直接读卡上素材 zip（封面.zip / 实体卡带.zip / 卡带标签.zip），给 GB/GBC/GBA/NDS 的 ROM 补**封面 / 实体卡带 / 卡带标签**；随包索引 `media_index.json.gz`，T1 精确默认勾选、T2/T3 候选人工确认，写入逐文件 fsync + os.sync 落盘
+- **已移除**：商店管理、主题管理（本分支不包含商店版）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
 - **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（临时接管 `/run/banana/transfer.pid` 与 `game.pid`，合盖也不断连）、下屏署名「Power by acggxx」
@@ -72,16 +71,6 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **删除所选**：勾选后点「🗑 删除所选」，弹窗显示可删数量，可选「仅删封面」或「删 ROM 与封面」，只操作 `roms/` 下的真实文件并自动刷新
 - **清除列表**：本地模式的「🗑 清除 ROM 传输列表」只清空已选文件夹与本地列表，不动电脑上的文件
 
-## 商店管理
-
-页头「🛒 商店管理」进入（在「🎮 游戏管理」右侧）。在线商店列出 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支 `store/catalog.json` 里的全部商店应用：图标、简介、开发者、分类、已装 / 最新版本与状态，支持搜索与状态筛选；「本地应用」列出已安装的商店应用与 `/data/store/apps` 里未收录的本地目录。安装 / 更新 / 卸载交给 BananaOS 自带的商店管理器（`rocknixds-store`）执行，下载地址、sha256 校验、文件布局与掌机菜单磁贴的写入方式与掌机上的 Store 一致。
-
-- **在线商店**：应用卡片显示已装 / 最新版本，可安装、更新、卸载、查看详情与截图；右上角「🔄 刷新商店目录」联网刷新目录与最新版本
-- **本地应用**：查看已安装应用版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；未收录的本地目录会连同磁贴、菜单条目与图片一起清掉
-- **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），镜像不通自动切换直连；下载时弹窗显示进度条、已下载 / 总大小、百分比、实时速度与下载来源；下载中弹窗右下角有「✕ 取消下载」按钮（刷新目录时为「✕ 取消刷新」），点了立即停止下载并清理 `.part` 与临时目录；pinned 直链应用同样先走镜像下载并校验大小与 sha256
-- **任务进度**：安装 / 更新 / 卸载 / 刷新在后台执行，弹窗显示下载进度 / 速度与实时步骤（查找版本 → 下载 → 校验 → 安装 → 写入菜单），失败给出中文原因（下载失败会列出各下载源的原因）；下载 / 刷新阶段可随时取消，安装包下完进入安装 / 写入菜单阶段后不可取消
-- **依赖**：需要 BananaOS 自带的商店管理器（`/usr/share/banana/apps/store/rocknixds-store`）；其它 Linux 环境仍可查看与清理本地目录
-
 ## 文件管理
 
 - **上传**：「⬆ 上传文件」可多选、「📁 上传文件夹」整棵目录树按原结构上传，也可把文件 / 文件夹直接拖进页面
@@ -109,12 +98,12 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 ## 掌机菜单
 
-装好 Ports 入口（或从 Store 安装）后，**Ports → CananaFileManager**（Store 版为磁贴）打开全屏 SDL2 菜单：
+装好 Ports 入口后，**Ports → CananaFileManager** 打开全屏 SDL2 菜单（迷你龙 LoongOS 走 Wayland，960×720 自动缩放）：
 
 - 每次打开菜单都会**自动开启服务**（未运行先自动拉起），**A 键**启动 / 停止服务，**Y 键**开关主机端防休眠，**B 键**退出
 - **双屏（RG DS / RG DS Plus）**：上屏显示服务状态、全部 IP 地址、扫码直达二维码、按键提示、版本号，右上角显示掌机电量（百分比 + 电池图标，充电时电池内叠金色闪电并变绿，充满变绿，≤15% 变红）；下屏是触摸 **HUD** —— 空闲显示时钟，上传或机内复制 / 移动时实时显示操作类型、文件名、百分比、进度条、大小、速度、剩余时间、第几项，触摸即可暂停 / 继续 / 取消（取消点两下确认）
 - 防休眠与网页版联动并共用同一份状态：开启时在**下屏**弹窗选倒计时 10 / 20 / 30 分钟或不限时（方向键切换并即时生效，A 确定 / B 取消 / Y 关闭防休眠），下屏防休眠条可点击打开弹窗（只显示开关状态，剩余倒计时显示在上屏）；无操作与传输中续期、到点自动关闭（不限时需手动关闭），服务停止 / 退出菜单时释放；任一端开关或改倒计时，另一端立即同步
-- 中文界面品牌为「香蕉全能管理器」，下屏署名「Power by acggxx」，界面固定中文
+- 中文界面品牌为「香蕉全能管理器」，下屏署名「Power by acggxx」，界面固定中文；菜单起不来时自动退回只启动网页服务
 
 ## 截图
 
@@ -128,38 +117,36 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 ## 安装
 
-**方式一：一键脚本（推荐）**
+本分支面向迷你龙 Pocket 1（LoongOS）的 **Ports 版**（商店版已删除）。
+
+**方式一：Ports 包（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.21.tar.gz -C /data
-sh /data/CananaFileManager/install.sh
+python3 tools/make-ports-package.py 1.0.22
 ```
 
-脚本会装到 `/data/CananaFileManager`，装好 Ports 入口和图标，启动服务并打印访问地址；没有 Ports 目录的环境会自动跳过菜单部分，网页功能不受影响。
+输出 `dist/CananaFileManager-1.0.22-LoongOS-ports.zip`：把压缩包内容解压到存储卡的 `roms/ports/` 目录即可，包含：
 
-**方式二：手动运行**
+```
+CananaFileManager.sh            Ports 启动入口（Wayland；菜单失败自动拉起服务）
+cfm_app/                        程序本体（服务器、library/media/media_online/media_dest、libs/sdl2、fonts、cert、start.sh/stop.sh）
+media/box/CananaFileManager.png Ports 图标
+CananaFileManager-安装说明.txt   安装说明
+```
+
+掌机 Ports 菜单进入 CananaFileManager 后自动启动网页服务（`http://掌机IP:8081/`、`https://掌机IP:8444/`）；状态与配置（日志、证书、`cfm_media_dest.json`）保存在 `/userdata/CananaFileManager/`，更新直接覆盖 `cfm_app/` 即可保留配置。
+
+**方式二：SSH 直接运行**
 
 ```sh
-sh start.sh       # 后台守护启动（脱离启动器进程组）
-sh stop.sh        # 停止
-python3 CananaFileManager.py   # 或前台直接运行
+sh /mnt/sdcard/roms/ports/cfm_app/start.sh
+sh /mnt/sdcard/roms/ports/cfm_app/stop.sh
+python3 /mnt/sdcard/roms/ports/cfm_app/CananaFileManager.py   # 前台运行
 ```
 
-**方式三：直接放根目录包**
+**方式三：其他 Linux（BananaOS 等）**
 
-```sh
-python3 tools/make-local-package.py 1.0.21
-```
-
-解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
-
-**方式四：Store 包**
-
-```sh
-python3 tools/make-store-package.py 1.0.21
-```
-
-输出 `dist/CananaFileManager-1.0.21-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+保持 `/data` + `/run/sd2` 目录布局，`CFM_DIR` 指向可写目录即可直接运行；`tools/make-local-package.py` 仍可打 BananaOS 用的「直接放根目录」整包。
 
 ## 使用
 
@@ -196,23 +183,27 @@ python3 tools/make-store-package.py 1.0.21
 ## 目录结构
 
 ```
-CananaFileManager/          纯中文整包（仓库目录）
+CananaFileManager/          程序目录（Ports 包里为 cfm_app/）
   CananaFileManager.py      服务器（标准库 HTTP + TLS + 文件管理）
   library.py                游戏管理（平台识别、封面匹配、封面墙页面）
-  store.py                  商店管理（BananaLinux 商店目录、本地应用、在线安装 / 更新 / 卸载）
-  awake.py                  主机端防休眠（合盖不断连：transfer.pid / game.pid 托管）
-  menu.py                   掌机 SDL2 菜单
-  install.sh                一键安装
+  media.py                  素材刮削（本地素材包、封面目的地设置界面）
+  media_online.py           在线刮削 / 自动刮削（本地 → 掌机 → 在线 三阶段）
+  media_dest.py             封面保存目的地（5 种格式解析与持久化）
+  awake.py                  主机端防休眠（BananaOS；LoongOS 下自动跳过）
+  menu.py                   掌机 SDL2 菜单（KMSDRM / Wayland 自适应）
   start.sh / stop.sh        启停守护进程
-  ports/                    Ports 入口与图标
+  install.sh                BananaOS 一键安装脚本（Ports 包不使用）
+  ports/                    BananaOS Ports 入口脚本
   images/                   Ports 图标（256 px，CFM 像素图标）
   cert/                     自签证书与私钥
   fonts/  libs/             字体与随包 PySDL2
-  README.md                 包内完整中文手册
-  README-FIRST.txt          首次安装速览
-store/                      Store 包的启动脚本与说明
-tools/make-local-package.py  打「直接放根目录」整包 zip
-tools/make-store-package.py  打 Store 包 zip
+  README.md                 包内中文手册
+  README-FIRST.txt          LoongOS Ports 版安装速览
+loongos/
+  CananaFileManager.sh      迷你龙 LoongOS Ports 启动脚本
+  安装说明.txt                Ports 版安装说明（打包后改名 CananaFileManager-安装说明.txt）
+tools/make-ports-package.py  打迷你龙 LoongOS Ports 包 zip
+tools/make-local-package.py  打 BananaOS「直接放根目录」整包 zip
 docs/screenshots/           中文界面截图
 ```
 

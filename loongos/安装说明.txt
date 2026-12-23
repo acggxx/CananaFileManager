@@ -1,0 +1,14 @@
+CananaFileManager（CFM-LOONGOS）迷你龙 Pocket 1 / LoongOS Ports 版
+
+安装步骤
+1. 解压本 ZIP，将里面的 CananaFileManager.sh、cfm_app 和 media 目录放到存储卡的
+   roms/ports/ 目录（已有 media 目录时仅合并图标文件 media/box/CananaFileManager.png）。
+2. 开机进入 Ports 启动 CananaFileManager（如需在 Apps 入口启动，可把 CananaFileManager.sh
+   复制一份到 roms/apps/）。
+3. 掌机菜单里会显示访问地址与二维码，电脑 / 手机浏览器打开：
+     http://掌机IP:8081/   （明文，最快，无证书提示）
+     https://掌机IP:8444/  （首次要点「高级 -> 继续访问」）
+4. 状态与配置（日志、证书、封面保存格式 cfm_media_dest.json）保存在内置存储
+   /userdata/CananaFileManager/。
+
+更新时直接覆盖同名文件即可（会保留 /userdata/CananaFileManager 里的配置与日志）。

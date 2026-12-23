@@ -372,7 +372,7 @@ def find_source(base, rel=None):
     p = _resolve_in_base(base, rel0)
     if not p or not os.path.isdir(p):
         return {"ok": False, "dir": rel0, "abs": p or "", "systems": {},
-                "error": "素材目录不存在：%s" % ("/data/" + rel0 if rel0 else "/data/")}
+                "error": "素材目录不存在：%s" % (p or base or rel0 or "")}
     systems = {}
     for sysn in SYSTEM_IDS:
         sd = os.path.join(p, SRC_FOLDERS[sysn])
@@ -390,7 +390,7 @@ def find_source(base, rel=None):
                 break
     if not systems:
         return {"ok": False, "dir": rel0, "abs": p, "systems": {},
-                "error": "没有在 %s 找到 GB/GBC/GBA/NDS媒体资源（或里面的 封面.zip / 实体卡带.zip / 卡带标签.zip）" % ("/data/" + rel0 if rel0 else "/data")}
+                "error": "没有在 %s 找到 GB/GBC/GBA/NDS媒体资源（或里面的 封面.zip / 实体卡带.zip / 卡带标签.zip）" % (p or base or "")}
     return {"ok": True, "dir": rel0, "abs": p, "systems": systems, "error": ""}
 
 

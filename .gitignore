@@ -8,7 +8,7 @@ logs/
 __pycache__/
 *.pyc
 
-# build output of tools/make-store-package.py
+# build output of tools/make-*-package.py
 dist/
 
 # WorkBuddy canvas metadata (not part of the project)

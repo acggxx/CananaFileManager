@@ -66,7 +66,7 @@ def _theme_root(base):
     """设置/主题都在系统盘（card1=/data）的 banana 下；卡2 没有 banana 目录，
     因此按 base → /data → /run/sd2 → / 依次找真正放着 settings.conf / themes 的根。"""
     cands = []
-    for c in (base, "/data", "/run/sd2", "/"):
+    for c in (base, "/data", "/run/sd2", "/mnt/sdcard", "/userdata", "/"):
         if c and c not in cands:
             cands.append(c)
     for c in cands:
@@ -464,7 +464,7 @@ def online_conf(base):
     """读取在线接口配置（只从卡上的 banana/cfm_media_online.json 或环境变量取，无内置明文）。"""
     conf = dict(ONLINE_DEFAULT)
     seen = []
-    for root in (base, "/data", "/run/sd2"):
+    for root in (base, "/data", "/run/sd2", "/mnt/sdcard", "/userdata"):
         if root and root not in seen:
             seen.append(root)
     for root in seen:

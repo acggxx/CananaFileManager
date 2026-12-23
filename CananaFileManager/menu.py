@@ -59,7 +59,15 @@ for _p in (
     if os.path.isdir(_p) and _p not in sys.path:
         sys.path.insert(0, _p)
 
-os.environ.setdefault("SDL_VIDEODRIVER", "kmsdrm")
+# 显示驱动：有人在跑 Wayland 合成器（迷你龙 LoongOS 的 /run/wayland-0）就走 wayland，
+# 否则沿用 BananaOS 的 KMSDRM；启动脚本也可以直接 export SDL_VIDEODRIVER 覆盖。
+if not os.environ.get("SDL_VIDEODRIVER"):
+    if os.path.exists("/run/wayland-0"):
+        os.environ["SDL_VIDEODRIVER"] = "wayland"
+        os.environ.setdefault("XDG_RUNTIME_DIR", "/run")
+        os.environ.setdefault("WAYLAND_DISPLAY", "wayland-0")
+    else:
+        os.environ["SDL_VIDEODRIVER"] = "kmsdrm"
 os.environ.setdefault("SDL_KMSDRM_REQUIRE_DRM_MASTER", "0")
 os.environ.setdefault("PYSDL2_DLL_PATH", "/usr/lib")
 
@@ -101,9 +109,12 @@ def _first_existing(paths):
 CJK = _first_existing([
     "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf",
     "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.otf",
+    "/loong/default_font.ttf",
 ] + sorted(glob.glob("/usr/share/banana/**/fonts/*zh*.*", recursive=True))
   + sorted(glob.glob("/usr/share/banana/**/fonts/*CJK*.*", recursive=True))
-  + sorted(glob.glob("/usr/share/banana/**/fonts/*Noto*.*", recursive=True)))
+  + sorted(glob.glob("/usr/share/banana/**/fonts/*Noto*.*", recursive=True))
+  + sorted(glob.glob("/mnt/sdcard/roms/ports/*/fonts/*Noto*.*", recursive=True))
+  + sorted(glob.glob("/usr/share/fonts/**/*.ttf", recursive=True)))
 
 LATIN = _first_existing([
     "/usr/share/banana/rnds/fonts/PixelifySans-Medium.ttf",

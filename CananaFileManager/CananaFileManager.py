@@ -63,18 +63,27 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)  # 明文端口：局域网内比 HTTPS 快 30%~40%
 PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HTTPS_ON = False  # HTTPS 端口真正监听后置 True（没有 openssl / 没有证书时为 False）
-# 证书、日志、pid 文件的位置。Store 的包把 CFM_DIR 指向 data/ 子目录（升级不动它），
-# 直接解包运行的副本则和以前一样放在脚本旁边。
+# 证书、日志、pid 文件的位置。由启动脚本用 CFM_DIR 指向可写目录，
+# 直接解包运行的副本则放在脚本旁边。
 SELF_DIR = os.path.dirname(os.path.abspath(__file__))
 STATE_DIR = os.environ.get("CFM_DIR") or SELF_DIR
 CERT_DIR = os.path.join(STATE_DIR, "cert")
 CERT = os.path.join(CERT_DIR, "cert.pem")
 KEY = os.path.join(CERT_DIR, "key.pem")
 # (key, 中文名, English name, path)
-ROOTS = [
-    ("card1", "卡1 /data", "Card 1 /data", "/data"),
-    ("card2", "卡2 /run/sd2", "Card 2 /run/sd2", "/run/sd2"),
-]
+# 迷你龙 MiniLoong（LoongOS，/loong 下有 loong_pangu）：存储卡挂在 /mnt/sdcard，
+# 内置存储 /userdata（/data 是它的软链接）；BananaOS 掌机则是 /data + /run/sd2。
+if os.path.isdir("/loong") and os.path.isdir("/mnt/sdcard"):
+    ROOTS = [
+        ("card1", "卡1 /mnt/sdcard", "Card 1 /mnt/sdcard", "/mnt/sdcard"),
+        ("card2", "卡2 /userdata", "Card 2 /userdata", "/userdata"),
+    ]
+else:
+    ROOTS = [
+        ("card1", "卡1 /data", "Card 1 /data", "/data"),
+        ("card2", "卡2 /run/sd2", "Card 2 /run/sd2", "/run/sd2"),
+    ]
+ROOT_NOTE = "，".join("%s=%s" % (("卡1" if k == "card1" else "卡2"), p) for k, _lz, _le, p in ROOTS)
 # 登录账号（留空则无认证，打开即用）
 USER = ""
 PASSWORD = ""
@@ -2002,7 +2011,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
 </div>
 <table><thead><tr><th class="s"><input type="checkbox" id="ckall" title="选中这个文件夹里的全部" onclick="pickAll(this)"></th><th class="sort" data-k="name" onclick="sortBy('name')">名称</th><th class="sort" data-k="size" onclick="sortBy('size')">大小</th><th class="sort" data-k="time" onclick="sortBy('time')">修改时间</th><th style="text-align:right">操作</th></tr></thead>
 <tbody>@@ROWS@@</tbody></table>
-<p><small>HTTPS 自签证书首次访问请点「高级 → 继续访问」· 单次上传上限 @@MAXUP@@ · 根目录：卡1=/data，卡2=/run/sd2</small></p>
+<p><small>HTTPS 自签证书首次访问请点「高级 → 继续访问」· 单次上传上限 @@MAXUP@@ · 根目录：@@ROOTNOTE@@</small></p>
 </main>
 <div id="mbar"><button class="pri" onclick="document.getElementById('u').click()">⬆ 上传文件</button><button onclick="document.getElementById('ud').click()">📁 文件夹</button><button id="mpaste" class="off" disabled onclick="pasteClip()">📋 粘贴</button></div>
 <iframe name="zipframe" id="zipframe" style="display:none" title="ZIP 下载"></iframe>
@@ -3429,6 +3438,7 @@ opAttach();
 
 # ---------- 页面上的「一键备份配置 / 一键导入配置」弹窗（文字走 T()） ----------
 def backup_ui_html():
+    _rl = {k: lz for k, lz, _le, _p in ROOTS}
     bkt = {
         "scan": "正在扫描可备份的目录…",
         "empty": "这张卡上没有找到可备份的目录",
@@ -3455,8 +3465,8 @@ def backup_ui_html():
         "skipped": "，跳过 %d 项",
         "from": "备份时间 %s",
         "big": "所选内容约 %s，打包下载会比较慢，继续吗？",
-        "card1": "卡1 /data",
-        "card2": "卡2 /run/sd2",
+        "card1": _rl.get("card1", "卡1"),
+        "card2": _rl.get("card2", "卡2"),
         "gmeta": {
             "roms": ["游戏 ROM（可按机种选）",
                      "只导入勾选的机种"],
@@ -4157,6 +4167,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
 
     return (tpl.replace("@@ROOTS@@", roots_html)
                .replace("@@ROOTS2@@", roots_html)
+               .replace("@@ROOTNOTE@@", ROOT_NOTE)
                .replace("@@CRUMBS@@", crumbs)
                .replace("@@MSG@@", msg_html)
                .replace("@@ROWS@@", rows)

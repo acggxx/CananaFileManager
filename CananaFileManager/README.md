@@ -1,12 +1,12 @@
 # CananaFileManager（CFM 纯中文独立版 · 1.0.22）
 
-给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。跑在 BananaOS 上（Anbernic RG DS / RG DS Plus，RK3568），任何带 `python3` 的 Linux 也都能跑。
+给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。本分支 CFM-LOONGOS 以 **迷你龙 Pocket 1（LoongOS / RK3566）Ports 版** 发布，去掉了商店管理与主题管理，封面刮削目的地可下拉自选格式；任何带 `python3` 的 Linux 也都能跑。
 
 本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.22，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
-- **两个根**：卡1 `/data` 和 卡2 `/run/sd2`（插着才显示）
-- 分片上传断点续传 · 机内复制 / 移动 · 文件名搜索 · 整目录流式 ZIP64 · 深色主题 · 触屏卡片界面 · 一键备份 / 导入配置 · 游戏管理 · 商店管理 · 主题管理
+- **两个根**：LoongOS 下卡1 `/mnt/sdcard`、卡2 `/userdata`；BananaOS 下 `/data`、`/run/sd2`
+- 分片上传断点续传 · 机内复制 / 移动 · 文件名搜索 · 整目录流式 ZIP64 · 深色主题 · 触屏卡片界面 · 一键备份 / 导入配置 · 游戏管理 · 封面目的地多格式自选（已去掉商店管理 / 主题管理）
 
 ---
 
@@ -49,18 +49,9 @@
 - **主题显示能力（不锁文件夹）**：`settings.conf` 的 `theme = user:<入口>` 且入口是胖头鱼魔改主题（`dsog_*` / `DS Original *`，文件在 `banana/themes/`）时，菜单可显示 `cart` 实体卡带与 `label` 卡带标签图；`roms/<平台>/media/box|cart|label` 文件夹对所有主题都开放，任何主题下都可以下载/写入/勾选这些槽位（`/api/media/apply` 也不再按主题拒绝）。在线 API 没有卡带标签图，`label` 由本地素材包提供（自动刮削不会写 label）
 - **本地素材包刮削**：掌机端 CFM 直接读取卡上素材包（如 `/data/media_src/GB媒体资源/封面.zip`、`实体卡带.zip`、`卡带标签.zip`，保持原结构即可，不必解压；解压成同名文件夹也支持），页面默认目录 `media_src` 可改，点「检测素材源」可自动识别
 - 扫描卡上 `roms/<平台>` 的 GB / GBC / GBA / NDS ROM，用随包索引 `media_index.json.gz`（由素材汇总表 xlsx 生成，1.3 MB）匹配素材库条目：**T1 精确**（中文名 / 英文名归一化相等，默认勾选可补槽位）、**T2 去尾数**、**T3 包含**（后两档为候选，需人工确认后手动勾选），可下拉切换候选条目
-- 可补槽位 = 素材库有该图 且 素材源有该平台槽位 且 卡上还没有同名图；已有封面 / 卡带 / 标签不会覆盖；点「写入选中素材」后按 8 个 ROM 一批写入 `roms/<平台>/media/<box|cart|label>/<ROM名>.<png|jpg>`，每文件 fsync + 原子替换，整批结束 `os.sync()` 落盘
+- 可补槽位 = 素材库有该图 且 素材源有该平台槽位 且 卡上还没有同名图；已有封面 / 卡带 / 标签不会覆盖；点「写入选中素材」后按 8 个 ROM 一批写入 `roms/<平台>/media/...`，写入布局由页面上的「🎯 封面刮削目的地（保存格式）」决定（默认真机 LoongOS 的 `media/<游戏名>/boxFront.<png|jpg>`，可选香蕉 / SaveDeck / ES-DE / 自选目录），每文件 fsync + 原子替换，整批结束 `os.sync()` 落盘
 - 只接受 PNG / JPG（按文件内容嗅探），WebP 会提示先在电脑转换；不缩放不转码（掌机端无 Pillow，直接复制素材库原图）
-- 接口：`GET /api/media/sources`（检测素材源）、`GET /api/media/plan`（扫描并匹配，只读）、`POST /api/media/apply`（写入）
-
-### 商店管理
-
-- 页头「🛒 商店管理」（在「🎮 游戏管理」右侧）进入，分「🌐 在线商店 / 📦 本地应用」两个标签
-- **在线商店**：读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）`store/catalog.json` 的全部应用，显示图标、简介、开发者、分类、已装 / 最新版本与状态；支持搜索、状态筛选、详情与截图
-- **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），不通再直连；弹窗显示进度条、已下载 / 总大小、百分比、实时速度与来源；下载中弹窗右下角有「✕ 取消下载」按钮（刷新目录时为「✕ 取消刷新」），立即停止下载并清理 `.part` 与临时目录；pinned 直链应用也会先经镜像下载并校验大小与 sha256
-- **安装 / 更新 / 卸载**：交给 BananaOS 自带的 `rocknixds-store` 执行（与掌机 Store 的下载、sha256 校验、文件布局、磁贴与菜单条目完全一致）；后台任务弹窗实时显示中文步骤，失败给出中文原因；下载 / 刷新阶段可随时取消，安装包下完后不可取消；右上角「🔄 刷新商店目录」刷新目录与最新版本
-- **本地应用**：查看已安装商店应用的版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；`/data/store/apps` 里未收录的本地目录可连同磁贴、菜单条目与图片一起删除（正在运行的 CananaFileManager 自身受保护）
-- 没有商店管理器的普通 Linux 环境仍可打开页面查看与清理本地目录
+- 接口：`GET /api/media/sources`（检测素材源）、`GET /api/media/plan`（扫描并匹配，只读）、`POST /api/media/apply`（写入）、`GET/POST /api/media/dest`（读取 / 保存封面目的地格式）
 
 ## 截图
 
@@ -76,24 +67,32 @@
 
 ## 安装
 
-**方式一：一键脚本（推荐）**
+**迷你龙 Pocket 1（LoongOS）Ports 版（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.22.tar.gz -C /data
-sh /data/CananaFileManager/install.sh
+python3 tools/make-ports-package.py 1.0.22
 ```
 
-脚本会装到 `/data/CananaFileManager`、装好 Ports 入口和图标、启动服务并打印访问地址。没有 Ports 目录的环境会自动跳过菜单部分，网页功能不受影响。
+输出 `dist/CananaFileManager-1.0.22-LoongOS-ports.zip`，把压缩包内容解压到存储卡的 `roms/ports/` 目录：
 
-**方式二：手动运行**（证书已放在 `cert/`，10 年有效）
+```
+CananaFileManager.sh            Ports 入口（Wayland；菜单失败自动拉起服务）
+cfm_app/                        程序本体（服务器、各模块、libs/sdl2、fonts、cert、start.sh/stop.sh）
+media/box/CananaFileManager.png Ports 图标
+CananaFileManager-安装说明.txt
+```
+
+到掌机 Ports 菜单启动 CananaFileManager 即可，状态与配置保存在 `/userdata/CananaFileManager/`。
+
+**手动运行**（证书已放在 `cert/`，10 年有效）
 
 ```sh
-sh start.sh          # 后台守护进程，脱离启动器进程组
+sh start.sh          # 后台守护进程（迷你龙上为 sh /mnt/sdcard/roms/ports/cfm_app/start.sh）
 sh stop.sh
 python3 CananaFileManager.py    # 或者前台直接跑
 ```
 
-**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.0.22` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
+**其他 Linux**：`tools/make-local-package.py` 仍可打 BananaOS 用的「直接放根目录」整包。
 
 ## 使用
 
@@ -110,7 +109,7 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 - **下载**：点文件名，或每行「⬇ 下载」（文件夹自动打包成 zip）
 - **复制 / 移动**：每行「复制」或「移动」→ 进目标文件夹 →「📋 粘贴」
 - **游戏管理**：点页头「🎮 游戏管理」，选择本地 ROM 文件夹与素材文件夹，按提示匹配并上传缺失封面
-- **停止**：`sh /data/CananaFileManager/stop.sh`
+- **停止**：迷你龙 LoongOS 上 `sh /mnt/sdcard/roms/ports/cfm_app/stop.sh`（其他环境对应当前安装目录）
 
 ## 掌机菜单与二维码
 
@@ -127,7 +126,7 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 - 只在局域网用，别把 8081 / 8444 暴露到公网（默认没有密码，任何能连上的人都能改文件）
 - 想开认证：在 `CananaFileManager.py` 顶部填 `USER` / `PASSWORD` 再重启（Cookie 和 Basic Auth 都接受）
 - `cert/` 里的自签私钥是公开随仓库发布的，只防顺手嗅探；在意就自己重新生成一对
-- Store 包随包附带证书，首次启动复制到 `data/cert`，没有 openssl 的掌机也能直接用 HTTPS
+- 随包附带证书，首次启动复制到 `CFM_DIR/cert`（LoongOS 为 `/userdata/CananaFileManager/cert`），没有 openssl 的掌机也能直接用 HTTPS
 
 ## 速度说明（实测）
 
