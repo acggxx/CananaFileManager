@@ -29,6 +29,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import media_dest
+
 SYSTEM_IDS = ["gb", "gbc", "gba", "nds"]
 SLOT_IDS = ["box", "cart", "label"]
 
@@ -270,6 +272,11 @@ def _label_files(base):
 
 def _run_device_stage(base, res, opts=None):
     opts = opts or {}
+    fmt = (media_dest.load().get("fmt") or "")
+    if fmt != "banana":
+        _log("当前封面保存格式为「%s」，掌机自带 banana-scrape 只写香蕉格式，跳过在线刮削阶段" % media_dest.format_label(fmt))
+        res["device"] = {"ran": False, "skipped": True, "error": "dest format is not banana"}
+        return
     if "box" not in (opts.get("slots") or SLOT_IDS):
         _log("在线刮削只产出封面；未选择「封面」类型，跳过在线刮削")
         res["device"] = {"ran": False, "skipped": True}
@@ -1035,8 +1042,8 @@ def _run_local_stage(base, opts, res, media_mod, source_roots):
         sysn = fd["sys"]
         fdir = fd["dir"]
         folder = fd["folder"]
-        # 只检查标准 media/box 是否缺图；缺时从 Imgs（本卡或另一张卡）复制到 media/box
-        have = _have_map(fdir, include_imgs=False)
+        roms_root = os.path.dirname(fdir)
+        # 按当前封面保存格式判断是否已有封面（香蕉格式仍只检查标准 media/box，缺时从 Imgs 复制）
         em_engine = (local.get("engine") or {}).get(sysn) or {}
         em_es = (local.get("es") or {}).get(sysn) or {}
         for rom in fd["roms"]:
@@ -1046,8 +1053,8 @@ def _run_local_stage(base, opts, res, media_mod, source_roots):
             i += 1
             stats["checked"] += 1
             stem = rom["stem"]
-            low = stem.lower()
-            miss = [s for s in allowed if low not in have[s]]
+            rel = rom.get("rel", "")
+            miss = [s for s in allowed if not media_dest.exists(base, roms_root, folder, sysn, s, stem, rel, include_imgs=False)]
             if miss:
                 keys = _candidate_keys(sysn, stem, media_mod)
                 for slot in miss:
@@ -1079,7 +1086,10 @@ def _run_local_stage(base, opts, res, media_mod, source_roots):
                         _log("✘ 素材不是 PNG/JPG：%s" % src)
                         continue
                     try:
-                        _write_atomic(os.path.join(fdir, "media", slot), stem + ext, data)
+                        dd, fn = media_dest.target(base, roms_root, folder, sysn, slot, stem, ext, rel)
+                        if not dd or not fn:
+                            raise OSError("目标路径非法")
+                        _write_atomic(dd, fn, data)
                         stats[slot] += 1
                         stats["written"] += 1
                         _log("✔ [%s] %s/%s %s ← %s" % (
@@ -1106,6 +1116,10 @@ def _run_online_stage(base, opts, res, media_mod):
     if "label" in want:
         _log("服务器接口只有 cover/cart，没有卡带标签(label) 图，label 跳过")
     allowed = [s for s in allowed if s in ("box", "cart")]
+    dest_fmt = (media_dest.load().get("fmt") or "")
+    if dest_fmt != "banana" and "cart" in allowed:
+        allowed = [s for s in allowed if s == "box"]
+        _log("当前封面保存格式为「%s」，只写封面（不写实体卡带/cart）" % media_dest.format_label(dest_fmt))
     if not allowed:
         _log("服务器匹配：未选择「封面 / 实体卡带」，跳过")
         res["online"] = {"checked": 0, "matched": 0, "box": 0, "cart": 0, "missing": 0,
@@ -1116,13 +1130,14 @@ def _run_online_stage(base, opts, res, media_mod):
     need = []
     for fd in folders:
         sysn = fd["sys"]
-        # 已有 media/box 或 Imgs 封面都算已有封面
-        have_map = _have_map(fd["dir"])
+        fdir0 = fd["dir"]
+        folder0 = fd["folder"]
+        rr0 = os.path.dirname(fdir0)
+        # 按当前封面保存格式判断是否已有封面（香蕉格式含 Imgs）
         for rom in fd["roms"]:
-            low = rom["stem"].lower()
-            miss = [s for s in allowed if low not in have_map[s]]
+            miss = [s for s in allowed if not media_dest.exists(base, rr0, folder0, sysn, s, rom["stem"], rom.get("rel", ""), include_imgs=True)]
             if miss:
-                need.append((sysn, rom, miss, fd["dir"], fd["folder"]))
+                need.append((sysn, rom, miss, fdir0, folder0))
     stats = {"checked": 0, "matched": 0, "box": 0, "cart": 0, "missing": 0,
              "failed": 0, "label_note": "卡带标签/实体卡带只走服务器 API；接口只有 cover/cart，label 不自动填充"}
     if not need:
@@ -1211,8 +1226,10 @@ def _run_online_stage(base, opts, res, media_mod):
                     _log("✘ %s/%s %s 不是 PNG/JPG（%s）" % (tag, stem, slot, ext or "未知"))
                     continue
                 try:
-                    dest_dir = os.path.join(fdir, "media", slot)
-                    _write_atomic(dest_dir, stem + ext, data)
+                    dd, fn = media_dest.target(base, os.path.dirname(fdir), folder, sysn, slot, stem, ext, rom.get("rel", ""))
+                    if not dd or not fn:
+                        raise OSError("目标路径非法")
+                    _write_atomic(dd, fn, data)
                     stats[slot] += 1
                     wrote.append("封面" if slot == "box" else "实体卡带")
                     picked = rec
@@ -1245,13 +1262,14 @@ def list_games(base):
     for fd in folders:
         sid = fd["sys"]
         folder = fd["folder"]
-        have = _have_map(fd["dir"])
+        rr = os.path.dirname(fd["dir"])
         s = systems.setdefault(sid, {"id": sid, "label": sid.upper(), "count": 0, "folders": []})
         if folder not in s["folders"]:
             s["folders"].append(folder)
         for rom in fd["roms"]:
             low = rom["stem"].lower()
-            has = {slot: (low in have[slot]) for slot in SLOT_IDS}
+            rel = rom.get("rel", "")
+            has = {slot: media_dest.exists(base, rr, folder, sid, slot, rom["stem"], rel, include_imgs=True) for slot in SLOT_IDS}
             for slot in SLOT_IDS:
                 if has[slot]:
                     have_all[slot][low] = 1
@@ -1267,6 +1285,8 @@ def list_games(base):
         "theme": th,
         "allowed_slots": allowed_slots(base),
         "device": {"available": bool(_scrape_tool()), "source": th.get("boxart_source")},
+        "dest": media_dest.load(),
+        "formats": media_dest.public_formats(),
         "systems": [systems[s] for s in SYSTEM_IDS if s in systems],
         "games": games,
         "total": len(games),
@@ -1281,6 +1301,9 @@ def _job_run(base, opts, media_mod):
                      "roms": opts.get("roms_count", 0),
                      "stages": list(stages),
                      "slots": list(opts.get("slots") or SLOT_IDS)}}
+    _dest_cfg = media_dest.load()
+    _dp = next((f["pattern"] for f in media_dest.FORMATS if f["id"] == _dest_cfg.get("fmt")), "")
+    _log("封面保存格式：%s（%s）" % (media_dest.format_label(_dest_cfg.get("fmt")), _dp))
     _log("刮削范围：平台 %s；游戏 %s；阶段 %s；类型 %s" % (
         "/".join(x.upper() for x in res["scope"]["systems"]) or "全部",
         ("已选 %d 个" % res["scope"]["games"]) if res["scope"]["games"] else "全部",
@@ -1314,6 +1337,7 @@ def _job_run(base, opts, media_mod):
 
 def start_scrape(base, body, media_mod):
     body = body if isinstance(body, dict) else {}
+    dest_cfg = media_dest.apply_body(body)
     mode = str(body.get("mode") or "auto")
     if mode not in ("auto", "local", "device", "online"):
         mode = "auto"
@@ -1325,6 +1349,10 @@ def start_scrape(base, body, media_mod):
                   "device": ["device"], "online": ["online"]}[mode]
     if not stages:
         return {"ok": False, "error": "至少选择一个刮削阶段（本地匹配 / 在线刮削）"}
+    if dest_cfg.get("fmt") != "banana" and "device" in stages:
+        if stages == ["device"]:
+            return {"ok": False, "error": "当前封面保存格式（%s）不是香蕉格式，掌机在线刮削（banana-scrape）只能写香蕉格式；请改选「香蕉引擎格式」或只用本地/服务器匹配" % media_dest.format_label(dest_cfg.get("fmt"))}
+        stages = [s for s in stages if s != "device"]
     raw_slots = body.get("slots")
     if isinstance(raw_slots, (list, tuple)):
         slots = [s for s in SLOT_IDS if s in raw_slots]
@@ -1378,7 +1406,8 @@ def start_scrape(base, body, media_mod):
                    "refresh_index": bool(body.get("refresh_index"))}, media_mod), daemon=True)
         t.start()
     return {"ok": True, "started": True, "mode": mode, "stages": stages,
-            "systems": systems, "games": len(games), "roms": roms_count, "slots": slots}
+            "systems": systems, "games": len(games), "roms": roms_count, "slots": slots,
+            "dest": dest_cfg}
 
 
 def stop_scrape():
@@ -1411,6 +1440,8 @@ def state(base):
             "source": th.get("boxart_source"), "busy_pid": _device_busy(),
         },
         "online": _online_state(base),
+        "dest": media_dest.load(),
+        "formats": media_dest.public_formats(),
         "job": _snapshot(),
         "stopping": _STOP.is_set(),
     }

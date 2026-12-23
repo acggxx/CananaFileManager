@@ -8,7 +8,7 @@ data/cert，本机有 openssl 时也可现生成）；浏览器提示证书不�
 
 功能：目录浏览 / 下载 / 上传（多选）/ 删除 / 重命名 / 新建文件夹；两个根
 （卡1 /data、卡2 /run/sd2 插着才显示）；排序、多选后一次打包下载 / 复制 / 移动 / 删除；
-游戏管理（22 平台 ROM 识别与封面匹配）、商店管理（在线安装 / 更新 / 卸载 BananaLinux 商店应用）。
+游戏管理（22 平台 ROM 识别与封面匹配）。CFM-LOONGOS 分支：去掉主题管理与商店管理，封面刮削目的地支持下拉自选格式。
 """
 import os
 import sys
@@ -37,16 +37,6 @@ try:                      # 游戏库（原型）：独立模块；文件缺失�
     import library as _libpage
 except Exception:         # pragma: no cover
     _libpage = None
-
-try:                      # 商店管理：独立模块；文件缺失时不影响文件管理
-    import store as _storepage
-except Exception:         # pragma: no cover
-    _storepage = None
-
-try:                      # 主题管理（BananaThemes 主题库）：独立模块；文件缺失时不影响其他页面
-    import themes as _themepage
-except Exception:         # pragma: no cover
-    _themepage = None
 
 try:                      # 主机端防休眠（合盖不断连）：独立模块；缺失时退化为仅网页 Wake Lock
     import awake as _awake
@@ -1970,7 +1960,7 @@ html.dark .bar select{background:#232c37;border-color:#33404e;color:#cfe0f2}
  html.dark #selbar.on{background:#141a21;border-top-color:#28313c;box-shadow:0 -4px 16px #0006}
 }
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><span class="sp"></span><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><span class="sp"></span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
@@ -3386,9 +3376,9 @@ document.addEventListener('click',function(e){
  if(!(UPLOADING||Q.some(function(t){return t.state!=='done'})))return;
  let a=e.target&&e.target.closest?e.target.closest('a'):null;if(!a)return;
  let h=a.getAttribute('href')||'';
- if(h.indexOf('/library')!==0&&h.indexOf('/store')!==0&&h.indexOf('/themes')!==0)return;
+ if(h.indexOf('/library')!==0)return;
  e.preventDefault();
- if(!window.confirm('正在上传文件，切到「游戏管理 / 商店管理」会中断当前传输。\\n确定中断传输并离开吗？'))return;
+ if(!window.confirm('正在上传文件，切到「游戏管理」会中断当前传输。\\n确定中断传输并离开吗？'))return;
  doCancelAll(a.href);
 });
 window.addEventListener('beforeunload',function(ev){
@@ -4176,8 +4166,6 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@LANGSW@@", lang_sw)
                .replace("@@HOMEHREF@@", "/?root=%s&p=" % urllib.parse.quote(root_key))
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
-               .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
-               .replace("@@THEMELINK@@", "/themes?root=%s" % urllib.parse.quote(root_key))
                .replace("@@MEDIALINK@@", "/media?root=%s" % urllib.parse.quote(root_key))
                .replace("@@BKBTNS@@", bk_btns)
                .replace("@@ROOTJS@@", json.dumps(root_key))
@@ -4509,11 +4497,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         rel = (q.get("p") or [""])[0]
 
         # ---------- 素材刮削：按勾选写入（apply）/ 启动在线刮削（scrape）；请求体 JSON ----------
-        if u.path in ("/api/media/apply", "/api/media/scrape", "/api/media/stop"):
+        if u.path in ("/api/media/apply", "/api/media/scrape", "/api/media/stop", "/api/media/dest"):
             if _mediapage is None:
                 return self._json({"ok": False, "error": "media module missing"}, 404)
             base = root_path(root_key)
-            if base is None:
+            if base is None and u.path != "/api/media/dest":
                 return self._json({"ok": False, "error": "这张卡没有插入或目录不存在"}, 404)
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -4538,27 +4526,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 500)
             return self._json(res)
-
-        # ---------- 主题管理：导入本地主题 ZIP（请求体为 ZIP 字节，?name=文件名） ----------
-        if u.path == "/api/themes/import":
-            if _themepage is None:
-                return self._json({"ok": False, "error": "themes module missing"}, 404)
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                n = 0
-            if n <= 0:
-                return self._json({"ok": False, "error": "上传内容为空"}, 400)
-            if n > (64 << 20) + 1024:
-                self.close_connection = True
-                return self._json({"ok": False, "error": "主题包太大（上限 64 MB）"}, 413)
-            data = b""
-            while len(data) < n:
-                chunk = self.rfile.read(min(1 << 20, n - len(data)))
-                if not chunk:
-                    break
-                data += chunk
-            return self._json(_themepage.api(u.path, q, data))
 
         if u.path == "/api/hud/cmd":
             # 掌机下屏 HUD 的触摸操作：{"act":"pause|resume|cancel"}
@@ -4801,42 +4768,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             touch = str((q.get("touch") or ["0"])[0]).strip().lower() in ("1", "true", "yes", "on")
             return self._json(_awake_web_set(on, lim, touch))
 
-        # ---------- 主题管理：页面 + 接口（BananaThemes 主题库） ----------
-        if u.path in ("/themes", "/themes/"):
-            if _themepage is None:
-                return self.send_error(404, "themes module missing")
-            try:
-                body = _themepage.render_themes(root_key, ROOTS).encode("utf-8")
-            except Exception as e:
-                return self.send_error(500, "themes render failed: %s" % e)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        if u.path == "/api/themes/preview":
-            # 本地主题库预览图：已安装主题（解压在 /data/banana/themes 的 JSON + 资源文件）里的图片（先在线匹配，在线没有才走这里）
-            if _themepage is None:
-                return self.send_error(404, "themes module missing")
-            code, ctype, body = _themepage.preview_api((q.get("file") or [""])[0], (q.get("p") or [""])[0])
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Cache-Control", "private, max-age=3600")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            try:
-                self.wfile.write(body)
-            except Exception:
-                pass
-            return
-
-        if u.path.startswith("/api/themes/"):
-            if _themepage is None:
-                return self._json({"ok": False, "error": "themes module missing"}, 404)
-            return self._json(_themepage.api(u.path, q))
-
         # ---------- 素材刮削：页面 + 接口（卡上素材包 → roms/<平台>/media/<槽位>） ----------
         if u.path in ("/media", "/media/"):
             if _mediapage is None:
@@ -4847,8 +4778,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         root_key = _k
                         break
             try:
-                awjs = getattr(_themepage, "AW_JS", "") if _themepage is not None else ""
-                awin = getattr(_themepage, "AW_INIT", "awInit();\n") if _themepage is not None else ""
+                awjs = getattr(_mediapage, "AW_JS", "")
+                awin = getattr(_mediapage, "AW_INIT", "awInit();\n")
                 body = _mediapage.render_page(root_key, ROOTS, awjs, awin).encode("utf-8")
             except Exception as e:
                 return self.send_error(500, "media render failed: %s" % e)
@@ -4863,46 +4794,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if _mediapage is None:
                 return self._json({"ok": False, "error": "media module missing"}, 404)
             base = root_path(root_key)
-            if base is None:
+            if base is None and u.path != "/api/media/dest":
                 return self._json({"ok": False, "error": "这张卡没有插入或目录不存在"}, 404)
             try:
                 res = _mediapage.api(u.path, q, None, base)
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 500)
             return self._json(res)
-
-        # ---------- 商店管理：页面 + 接口（包装 BananaOS 的 rocknixds-store） ----------
-        if u.path in ("/store", "/store/"):
-            if _storepage is None:
-                return self.send_error(404, "store module missing")
-            try:
-                body = _storepage.render_store(root_key, ROOTS).encode("utf-8")
-            except Exception as e:
-                return self.send_error(500, "store render failed: %s" % e)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-
-        if u.path.startswith("/api/store/"):
-            if _storepage is None:
-                return self._json({"ok": False, "error": "store module missing"}, 404)
-            res = _storepage.api(u.path, q)
-            if res is None:
-                return self._json({"ok": False, "error": "unknown store api"}, 404)
-            code, ctype, body = res
-            self.send_response(code)
-            self.send_header("Content-Type", ctype)
-            if ctype.startswith("image/"):
-                self.send_header("Cache-Control", "private, max-age=3600")
-            else:
-                self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
 
         # ---------- 游戏库（ROM 库助手，原型）：页面 + 掌机现状只读扫描 ----------
         if u.path in ("/library", "/library/"):

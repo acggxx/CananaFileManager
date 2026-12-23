@@ -33,6 +33,179 @@ try:                      # 在线刮削（掌机 banana-scrape 优先 → 在�
 except Exception:         # pragma: no cover
     _online = None
 
+import media_dest        # 封面保存目的地格式（香蕉 / 天马·LoongOS / SaveDeck / ES-DE / 自选目录）
+
+
+# ---------- 防休眠前端脚本（原 themes.py 的 AW_JS，主题管理移除后放到这里给素材页用） ----------
+AW_JS = r"""/* ---------- 防休眠：掌机端与网页端共享开关 + 倒计时选项（10 / 20 / 30 分钟 / 不限时） ---------- */
+const AWKEY='bfm_awake',AWLKEY='bfm_awake_limit';
+const AW_OPTS=[[600,'10 分钟'],[1200,'20 分钟'],[1800,'30 分钟'],[0,'不限时']];
+let AW={on:false,lock:null,host:false,limit:600,until:0,remaining:0,by:'',reason:'',syncAt:0,touchSent:0,why:'',synced:false};
+let AW_TIMER=null;
+function awMsg(t){try{if(typeof st==='function')st(t);else if(typeof toast==='function')toast(t)}catch(e){}}
+function awLabel(lim){for(let i=0;i<AW_OPTS.length;i++)if(AW_OPTS[i][0]===lim)return AW_OPTS[i][1];return '10 分钟'}
+function awLeft(){
+ if(!AW.on)return 0;
+ if(AW.limit===0)return -1;
+ let sec=AW.remaining-Math.floor((Date.now()-AW.syncAt)/1000);
+ return sec>0?sec:0;
+}
+function awmmss(sec){sec=Math.max(0,sec|0);let m=Math.floor(sec/60),s=sec%60;return (m<10?'0':'')+m+':'+(s<10?'0':'')+s}
+function awTitle(){
+ let base='掌机与网页联动的防休眠：';
+ if(!AW.on)return base+'点击选择倒计时开启（10 / 20 / 30 分钟 / 不限时）';
+ let s=base+'已开启（'+awLabel()+'）';
+ if(AW.limit>0)s+='，剩余 '+awmmss(awLeft())+'；无操作或传输自动关闭';
+ else s+='，不限时（需要手动关闭）';
+ if(!AW.lock&&AW.why==='noapi')s+='；当前 http 明文地址浏览器不允许阻止本机息屏（换 https 可生效）';
+ else if(!AW.lock&&AW.why==='denied')s+='；浏览器拒绝了本机 Wake Lock';
+ return s;
+}
+function renderAwake(){
+ let b=document.getElementById('wk');if(!b)return;
+ let txt='☕ 防休眠：关';
+ if(AW.on){
+  txt='☕ 防休眠 '+(AW.limit===0?'不限时':awmmss(awLeft()));
+  if(!AW.lock&&!AW.host)txt+='（受限）';
+ }
+ b.textContent=txt;
+ b.classList.remove('on');b.classList.remove('onwarn');
+ if(AW.on)b.classList.add((AW.lock||AW.host)?'on':'onwarn');
+ b.title=awTitle();
+}
+function awApply(j){
+ if(!j||!j.ok)return;
+ let first=!AW.synced;
+ let was=AW.on,waslim=AW.limit;
+ AW.synced=true;
+ AW.on=!!j.on;AW.host=!!j.host;
+ let lim=j.limit;
+ if(AW_OPTS.some(function(x){return x[0]===lim}))AW.limit=lim;
+ AW.until=j.until||0;AW.remaining=(j.remaining===undefined?0:j.remaining);AW.by=j.by||'';AW.reason=j.reason||'';
+ AW.syncAt=Date.now();
+ renderAwake();
+ if(first){if(AW.on)awHoldLock();return}
+ if(was&&!AW.on){
+  try{if(AW.lock){AW.lock.release();AW.lock=null}}catch(e){}
+  let why;
+  if(AW.reason==='idle')why='倒计时结束（'+awLabel(waslim)+'）';
+  else if(AW.by==='menu')why='掌机端关闭';
+  else if(AW.by==='web')why='网页端关闭';
+  else why='已关闭';
+  awMsg('防休眠已关闭（'+why+'）');
+ } else if(!was&&AW.on){
+  awHoldLock();
+  awMsg('防休眠已开启（已与掌机联动，'+awLabel()+'）');
+ } else if(was&&AW.on&&waslim!==AW.limit){
+  awMsg('防休眠倒计时改为 '+awLabel());
+ }
+}
+function awPoll(){
+ if(document.hidden)return;
+ fetch('/api/awake',{cache:'no-store'}).then(function(r){return r.json()}).then(awApply).catch(function(){});
+}
+function awHoldLock(){
+ if(!AW.on)return;
+ if(!(navigator.wakeLock&&navigator.wakeLock.request)){
+  AW.lock=null;AW.why='noapi';renderAwake();return;
+ }
+ if(AW.lock)return;
+ navigator.wakeLock.request('screen').then(function(l){
+  AW.lock=l;AW.why='';renderAwake();
+  l.addEventListener('release',function(){
+   AW.lock=null;renderAwake();
+   if(AW.on&&document.visibilityState==='visible')setTimeout(awHoldLock,600);
+  });
+ }).catch(function(e){
+  AW.lock=null;AW.why='denied';renderAwake();
+ });
+}
+function touchAct(){
+ if(!AW.on||AW.limit===0)return;
+ let now=Date.now();
+ if(now-AW.touchSent<5000){
+  if(AW.touchTimer)return;
+  AW.touchTimer=setTimeout(function(){AW.touchTimer=null;if(AW.on&&AW.limit>0)touchAct()},5200-(now-AW.touchSent)+10);
+  return;
+ }
+ AW.touchTimer=null;AW.touchSent=now;
+ AW.remaining=AW.limit;AW.syncAt=now;
+ fetch('/api/awake?on=1&limit='+encodeURIComponent(AW.limit)+'&touch=1',{cache:'no-store'}).then(function(r){return r.json()}).then(awApply).catch(function(){});
+}
+function awCloseChoose(){
+ let d=document.getElementById('awChoose');if(d&&d.parentNode)d.parentNode.removeChild(d);
+}
+function awChooser(){
+ awCloseChoose();
+ let dark=document.documentElement.classList.contains('dark');
+ let d=document.createElement('div');d.id='awChoose';
+ d.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px';
+ let box=document.createElement('div');
+ box.style.cssText='background:'+(dark?'#1a212a':'#fff')+';color:'+(dark?'#e6edf5':'#222')+';border:1px solid '+(dark?'#33404e':'#e2e8ef')+';border-radius:14px;padding:16px 18px;max-width:340px;width:100%;box-shadow:0 12px 40px rgba(0,0,0,.4);font:14px -apple-system,system-ui,"Segoe UI",sans-serif';
+ let h=document.createElement('div');h.textContent='☕ 防休眠倒计时';h.style.cssText='font-weight:700;font-size:15px;margin-bottom:6px';box.appendChild(h);
+ let tip=document.createElement('div');tip.textContent=AW.on?'当前已开启，可改倒计时或关闭（与掌机端联动）：':'选择自动关闭的倒计时（开启后与掌机端联动）：';tip.style.cssText='font-size:12.5px;opacity:.75;margin-bottom:10px';box.appendChild(tip);
+ let row=document.createElement('div');row.style.cssText='display:flex;gap:8px;flex-wrap:wrap';
+ AW_OPTS.forEach(function(o){
+  let b=document.createElement('button');b.type='button';b.textContent=o[1];
+  let sel=(AW.on&&o[0]===AW.limit);
+  b.style.cssText='flex:1 1 45%;min-height:44px;border-radius:9px;border:1px solid '+(sel?'#3a7bd5':(dark?'#33404e':'#cfd8e3'))+';background:'+(sel?'#3a7bd5':(dark?'#232c37':'#f4f7fb'))+';color:'+(sel?'#fff':'inherit')+';font-size:14px;cursor:pointer';
+  b.onclick=function(){awCloseChoose();awakeStart(o[0]);};
+  row.appendChild(b);
+ });
+ box.appendChild(row);
+ let foot=document.createElement('div');foot.style.cssText='display:flex;justify-content:flex-end;gap:8px;margin-top:12px';
+ if(AW.on){
+  let off=document.createElement('button');off.type='button';off.textContent='关闭防休眠';
+  off.style.cssText='min-height:38px;padding:0 14px;border-radius:9px;border:1px solid '+(dark?'#7a3a45':'#e2a3ad')+';background:'+(dark?'#3a2026':'#fdeff1')+';color:'+(dark?'#ffb3bf':'#b3243a')+';cursor:pointer';
+  off.onclick=function(){awCloseChoose();awakeOff('手动关闭');};
+  foot.appendChild(off);
+ }
+ let c=document.createElement('button');c.type='button';c.textContent='取消';
+ c.style.cssText='min-height:38px;padding:0 16px;border-radius:9px;border:1px solid '+(dark?'#33404e':'#cfd8e3')+';background:transparent;color:inherit;cursor:pointer';
+ c.onclick=awCloseChoose;foot.appendChild(c);box.appendChild(foot);
+ d.appendChild(box);
+ d.addEventListener('click',function(e){if(e.target===d)awCloseChoose()});
+ document.body.appendChild(d);
+}
+function awakeStart(limit){
+ if(!AW_OPTS.some(function(x){return x[0]===limit}))limit=600;
+ AW.limit=limit;AW.on=true;AW.by='web';AW.reason='';AW.synced=true;
+ AW.remaining=(limit===0?-1:limit);AW.syncAt=Date.now();
+ try{localStorage.setItem(AWKEY,'1');localStorage.setItem(AWLKEY,String(limit))}catch(e){}
+ renderAwake();awHoldLock();
+ fetch('/api/awake?on=1&limit='+encodeURIComponent(limit)+'&touch=1',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  awApply(j);
+  awMsg('防休眠已开启：'+awLabel(limit)+(limit===0?'（不限时，需手动关闭）':'（无操作或传输自动关闭，与掌机联动）'));
+ }).catch(function(){awMsg('防休眠已开启，但同步掌机失败，请检查连接')});
+}
+function awakeOff(why){
+ let was=AW.on;
+ AW.on=false;AW.host=false;AW.remaining=0;AW.by='web';
+ try{if(AW.lock){AW.lock.release();AW.lock=null}}catch(e){}
+ try{localStorage.setItem(AWKEY,'0')}catch(e){}
+ fetch('/api/awake?on=0',{cache:'no-store'}).then(function(r){return r.json()}).then(awApply).catch(function(){});
+ renderAwake();
+ if(was&&why)awMsg('防休眠已关闭（'+why+'）');
+}
+function awakeToggle(){awChooser()}
+function awInit(){
+ try{let s=parseInt(localStorage.getItem(AWLKEY)||'600',10);if(AW_OPTS.some(function(x){return x[0]===s}))AW.limit=s}catch(e){}
+ renderAwake();
+ awPoll();
+ if(AW_TIMER)clearInterval(AW_TIMER);
+ AW_TIMER=setInterval(function(){if(document.visibilityState==='visible')awPoll()},3000);
+ setInterval(renderAwake,500);
+ document.addEventListener('click',function(){touchAct()},true);
+ document.addEventListener('keydown',function(){touchAct()},true);
+ document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible'){awPoll();if(AW.on)awHoldLock()}
+ });
+}
+
+"""
+AW_INIT = "awInit();\n"
+
+
 SYSTEMS = [("gb", "GB"), ("gbc", "GBC"), ("gba", "GBA"), ("nds", "NDS")]
 SYSTEM_IDS = [s for s, _ in SYSTEMS]
 SYS_LABEL = dict(SYSTEMS)
@@ -267,75 +440,69 @@ def _src_public(fs):
 
 
 # ---------- 扫描卡上 ROM ----------
-def _scan_roms(base):
+def _roms_root(base):
+    for n in ("roms", "Roms"):
+        p = os.path.join(base, n)
+        if os.path.isdir(p):
+            return p
+    return os.path.join(base, "roms")
+
+
+def _sys_folders(roms_root):
+    """roms 下各平台目录：{sys: [目录名...]}（含 GBA hack 这类别名目录）。"""
     out = {}
-    roms_root = os.path.join(base, "roms")
-    for sysn in SYSTEM_IDS:
-        d = os.path.join(roms_root, sysn)
+    try:
+        names = sorted(os.listdir(roms_root))
+    except OSError:
+        return out
+    for n in names:
+        d = os.path.join(roms_root, n)
         if not os.path.isdir(d):
             continue
-        exts = ROM_EXTS[sysn]
-        items, seen = [], set()
-        for cur, dirs, files in os.walk(d):
-            rel = os.path.relpath(cur, d)
-            depth = 0 if rel == "." else rel.count(os.sep) + 1
-            if depth >= 2:
-                dirs[:] = []
-            dirs[:] = [x for x in dirs if x.lower() != "media"]
-            for f in sorted(files):
-                low = f.lower()
-                for e in exts:
-                    if low.endswith(e) and len(low) > len(e):
-                        stem = f[:-len(e)]
-                        key = stem.lower()
-                        if key in seen:
-                            break
-                        seen.add(key)
-                        fp = os.path.join(cur, f)
-                        try:
-                            size = os.path.getsize(fp)
-                        except OSError:
-                            size = 0
-                        items.append({"sys": sysn, "stem": stem, "name": f,
-                                      "rel": os.path.relpath(fp, d).replace(os.sep, "/"), "size": size})
-                        break
-        items.sort(key=lambda it: it["rel"].lower())
-        out[sysn] = items
+        sid = ""
+        if _online is not None and hasattr(_online, "_sys_of_folder"):
+            sid = _online._sys_of_folder(n)
+        if not sid and n.lower() in SYSTEM_IDS:
+            sid = n.lower()
+        if sid in SYSTEM_IDS:
+            out.setdefault(sid, []).append(n)
     return out
 
 
-def _scan_have(base, sysn):
-    out = {}
-    for slot in SLOT_IDS:
-        d = os.path.join(base, "roms", sysn, "media", slot)
-        m = {}
-        if os.path.isdir(d):
-            try:
-                for n in os.listdir(d):
-                    stem, ext = os.path.splitext(n)
-                    if stem and ext.lower() in IMAGE_EXTS and os.path.isfile(os.path.join(d, n)):
-                        m.setdefault(stem.lower(), n)
-            except OSError:
-                pass
-        out[slot] = m
-    # roms/<平台>/Imgs/ 也是封面（大小写不敏感）：有图就算已有封面，不重复刮削/写入
-    sys_dir = os.path.join(base, "roms", sysn)
-    idir = ""
-    if _online is not None and hasattr(_online, "_imgs_dir"):
-        idir = _online._imgs_dir(sys_dir)
-    elif os.path.isdir(sys_dir):
-        for n in os.listdir(sys_dir):
-            if n.lower() == "imgs" and os.path.isdir(os.path.join(sys_dir, n)):
-                idir = os.path.join(sys_dir, n)
-                break
-    if idir:
-        try:
-            for n in os.listdir(idir):
-                stem, ext = os.path.splitext(n)
-                if stem and ext.lower() in (".png", ".jpg", ".jpeg") and os.path.isfile(os.path.join(idir, n)):
-                    out["box"].setdefault(stem.lower(), n)
-        except OSError:
-            pass
+def _scan_roms(base):
+    out = {s: [] for s in SYSTEM_IDS}
+    roms_root = _roms_root(base)
+    folders = _sys_folders(roms_root)
+    for sysn in SYSTEM_IDS:
+        exts = ROM_EXTS[sysn]
+        for folder in folders.get(sysn, []):
+            d = os.path.join(roms_root, folder)
+            items, seen = [], set()
+            for cur, dirs, files in os.walk(d):
+                rel = os.path.relpath(cur, d)
+                depth = 0 if rel == "." else rel.count(os.sep) + 1
+                if depth >= 2:
+                    dirs[:] = []
+                dirs[:] = [x for x in dirs if x.lower() != "media"]
+                for f in sorted(files):
+                    low = f.lower()
+                    for e in exts:
+                        if low.endswith(e) and len(low) > len(e):
+                            stem = f[:-len(e)]
+                            key = folder.lower() + "|" + stem.lower()
+                            if key in seen:
+                                break
+                            seen.add(key)
+                            fp = os.path.join(cur, f)
+                            try:
+                                size = os.path.getsize(fp)
+                            except OSError:
+                                size = 0
+                            items.append({"sys": sysn, "folder": folder, "stem": stem, "name": f,
+                                          "rel": os.path.relpath(fp, d).replace(os.sep, "/"), "size": size})
+                            break
+            items.sort(key=lambda it: it["rel"].lower())
+            out[sysn].extend(items)
     return out
 
 
@@ -361,7 +528,7 @@ def plan(base, src_rel=""):
         roms = romsets.get(sysn, [])
         if not roms:
             continue
-        have_map = _scan_have(base, sysn)
+        rr = _roms_root(base)
         S = ib.get(sysn)
         avail_slots = [s for s in SLOT_IDS if s in allowed and s in src_systems.get(sysn, {})
                        and src_systems[sysn][s].get("type") in ("zip", "dir")]
@@ -369,7 +536,9 @@ def plan(base, src_rel=""):
         for rom in roms:
             stem = rom["stem"]
             low = stem.lower()
-            have = {s: low in have_map[s] for s in SLOT_IDS}
+            folder = rom.get("folder") or sysn
+            have = {s: media_dest.exists(base, rr, folder, sysn, s, stem, rom.get("rel", ""), include_imgs=True)
+                    for s in SLOT_IDS}
             tier, hits = _match(sysn, stem)
             cands = []
             if S is not None:
@@ -381,7 +550,7 @@ def plan(base, src_rel=""):
             primary = cands[0] if cands else None
             can = primary["can"] if primary else []
             sel = can if (primary and primary["tier"] == "T1") else []
-            items.append({"sys": sysn, "stem": stem, "name": rom["name"], "rel": rom["rel"],
+            items.append({"sys": sysn, "folder": folder, "stem": stem, "name": rom["name"], "rel": rom["rel"],
                           "size": rom["size"], "tier": tier,
                           "zh": primary["zh"] if primary else "",
                           "en": primary["en"] if primary else "",
@@ -399,6 +568,7 @@ def plan(base, src_rel=""):
             "src_error": "" if pub["ok"] else pub["error"],
             "sources": pub["systems"], "labels": SYS_LABEL, "slotLabels": SLOT_LABEL,
             "theme": th, "allowed_slots": allowed,
+            "dest": media_dest.load(), "formats": media_dest.public_formats(),
             "items": items, "systems": syssum, "total": total}
 
 
@@ -470,6 +640,8 @@ def apply_items(base, src_rel, body):
         return {"ok": False, "error": fs.get("error") or "未找到素材源"}
     base_real = os.path.realpath(base)
     src_systems = fs.get("systems") or {}
+    rr = os.path.realpath(_roms_root(base_real))
+    sys_folders = _sys_folders(rr)
     handles = {}
     results = []
     written = skipped = failed = 0
@@ -488,6 +660,14 @@ def apply_items(base, src_rel, body):
                 failed += len(slots) or 1
                 results.append({"sys": sysn, "stem": stem, "slot": "", "ok": False, "msg": "未知平台"})
                 continue
+            folder = str(it.get("folder") or "").strip()
+            avail_folders = sys_folders.get(sysn, [])
+            if not folder or folder not in avail_folders:
+                if folder:
+                    failed += len(slots) or 1
+                    results.append({"sys": sysn, "stem": stem, "slot": "", "ok": False, "msg": "平台目录无效"})
+                    continue
+                folder = avail_folders[0] if avail_folders else sysn
             if (not stem or "/" in stem or "\\" in stem or stem in (".", "..")
                     or any(ord(c) < 32 for c in stem) or len(stem) > 200):
                 failed += 1
@@ -536,13 +716,14 @@ def apply_items(base, src_rel, body):
                     results.append({"sys": sysn, "stem": stem, "slot": slot, "ok": False,
                                     "msg": "不是 PNG/JPG" + extra})
                     continue
-                dest_dir = os.path.realpath(os.path.join(base_real, "roms", sysn, "media", slot))
-                if not dest_dir.startswith(base_real + os.sep) or ".." in dest_dir.split(os.sep):
+                dest_dir, dest_name = media_dest.target(base_real, rr, folder, sysn, slot, stem, ext,
+                                                         str(it.get("rel") or ""))
+                if not dest_dir or not dest_name:
                     failed += 1
                     results.append({"sys": sysn, "stem": stem, "slot": slot, "ok": False, "msg": "路径非法"})
                     continue
                 try:
-                    _write_atomic(dest_dir, stem + ext, data)
+                    _write_atomic(dest_dir, dest_name, data)
                     written += 1
                     results.append({"sys": sysn, "stem": stem, "slot": slot, "ok": True, "bytes": len(data)})
                 except OSError as e:
@@ -563,7 +744,17 @@ def apply_items(base, src_rel, body):
 
 
 def api(path, q, body=None, base=None):
-    """路由入口：/api/media/plan、/api/media/sources、/api/media/apply。"""
+    """路由入口：/api/media/plan、/api/media/sources、/api/media/apply、/api/media/dest。"""
+    if path == "/api/media/dest":
+        if body is not None:
+            try:
+                dest = media_dest.apply_body(body)
+            except Exception as e:
+                return {"ok": False, "error": "保存失败：%s" % e}
+            out = media_dest.api_payload()
+            out["dest"] = dest
+            return out
+        return media_dest.api_payload()
     if not base:
         return {"ok": False, "error": "这张卡没有插入或目录不存在"}
     src = (q.get("src") or [""])[0]
@@ -605,8 +796,6 @@ def render_page(root_key, roots=None, aw_js="", aw_init="awInit();\n"):
     out = (out.replace("@@ROOT@@", json.dumps(root_key))
               .replace("@@HOME@@", "/?root=" + q)
               .replace("@@LIB@@", "/library?root=" + q)
-              .replace("@@STORE@@", "/store?root=" + q)
-              .replace("@@THEME@@", "/themes?root=" + q)
               .replace("@@AWJS@@", aw_js)
               .replace("@@AWINIT@@", aw_init))
     return out
@@ -710,14 +899,21 @@ html.dark .badge.t3{background:#3a2414;color:#f0b080;border-color:#5c3a1f}
 <h1>🍌 香蕉全能管理器</h1>
 <a class="root" href="@@HOME@@">📁 文件管理</a>
 <a class="root" href="@@LIB@@">🎮 游戏管理</a>
-<a class="root" href="@@STORE@@">🛒 商店管理</a>
-<a class="root" href="@@THEME@@">🎨 主题管理</a>
 <span class="libtag">🖼 素材刮削</span>
 <span class="sp"></span>
 <button id="wk" class="wk" onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button>
 <button id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>
 </header>
 <main>
+<div class="card">
+ <h2>🎯 封面刮削目的地（保存格式）</h2>
+ <div class="row">
+  <select id="destFmt" onchange="onDestFmt()" title="封面写入卡上的目录结构与命名格式"></select>
+  <input id="destCustom" type="text" value="" placeholder="自选目录（相对卡根，可用 {sys} {folder} 占位）" style="display:none;min-width:220px;max-width:60vw">
+  <button class="btn pri" onclick="saveDest()">💾 保存格式</button>
+ </div>
+ <div class="hint" id="destHint" style="margin-top:6px">正在读取保存格式…</div>
+</div>
 <div class="card">
  <h2>⚡ 自动刮削（① 卡1/卡2 天马·ES·Imgs 匹配 → ② 在线刮削，仅封面）</h2>
  <div class="hint">
@@ -739,7 +935,7 @@ html.dark .badge.t3{background:#3a2414;color:#f0b080;border-color:#5c3a1f}
  <h2>🗂 本地素材包刮削（封面）</h2>
  <div class="hint">
   先在电脑上把素材包 <code>GB GBC GBA NDS封面+实体卡带+卡带贴纸</code>（或其中的 <code>GB媒体资源</code>、<code>GBC媒体资源</code>、<code>GBA媒体资源</code>、<code>NDS媒体资源</code> 文件夹）拷到卡里，例如卡根目录的 <code>/data/media_src/</code>，保持 <code>GB媒体资源/封面.zip</code> 原样即可，<b>不用解压</b>（解压成同名文件夹也支持）。<br>
-  点「扫描并匹配」后，CFM 读取卡上 <code>roms/&lt;平台&gt;</code> 的 ROM，按随包索引（由素材汇总表 xlsx 生成，中文名 / 英文名 / 别名）匹配素材库条目：<span class="badge t1">T1 精确</span> 默认勾选可补槽位；<span class="badge t2">T2 去尾数</span> / <span class="badge t3">T3 包含</span> 为候选，<b>需人工确认</b>后勾选。写入位置 <code>roms/&lt;平台&gt;/media/box/&lt;ROM名&gt;.&lt;png|jpg&gt;</code>，已有同名图不覆盖；只写缺的封面；每个文件 fsync + 原子替换，整批 os.sync 落盘。只接受 PNG/JPG（WebP 需先在电脑转换）。
+  点「扫描并匹配」后，CFM 读取卡上 <code>roms/&lt;平台&gt;</code> 的 ROM，按随包索引（由素材汇总表 xlsx 生成，中文名 / 英文名 / 别名）匹配素材库条目：<span class="badge t1">T1 精确</span> 默认勾选可补槽位；<span class="badge t2">T2 去尾数</span> / <span class="badge t3">T3 包含</span> 为候选，<b>需人工确认</b>后勾选。写入位置按上方所选「封面保存格式」（默认天马 / LoongOS 格式 <code>roms/&lt;平台&gt;/media/&lt;游戏名&gt;/boxFront.&lt;png|jpg&gt;</code>），已有同名图不覆盖；只写缺的封面；每个文件 fsync + 原子替换，整批 os.sync 落盘。只接受 PNG/JPG（WebP 需先在电脑转换）。
  </div>
  <div class="chips" id="statline"><span class="chip">正在读取…</span></div>
  <div class="row" style="margin-top:10px">
@@ -797,6 +993,7 @@ const SYSORDER=['gb','gbc','gba','nds'];
 const SLOTDEF=[['box','封面']];
 let PLAN=null,CUR='',FQ='',FFLT='all',BUSY=false;
 let STATE={};
+let DESTCFG={fmt:'loongos',custom:''},DESTFMTS=[];
 let _tt=null;
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function toast(msg){var t=document.getElementById('tst');t.textContent=msg;t.classList.add('on');clearTimeout(_tt);_tt=setTimeout(function(){t.classList.remove('on')},4600)}
@@ -1136,7 +1333,7 @@ function confirmScrapeDlg(){
  ['box'].forEach(function(k){if(ASD.slots[k])slots.push(k)});
  if(!slots.length){toast('至少选择一个刮削类型');return}
  var sendGames=(r.sel.length===r.all.length)?[]:r.sel.map(function(g){return g.key});
- var payload={systems:sys,games:sendGames,stages:stages,slots:slots};
+ var payload={systems:sys,games:sendGames,stages:stages,slots:slots,dest:DESTCFG};
  closeScrapeDlg(1);
  jpost('/api/media/scrape?root='+ROOT,payload).then(function(res){
   if(!res||!res.ok){toast((res&&res.error)||'启动失败');return}
@@ -1154,7 +1351,7 @@ function startOnline(mode){
  if(!ONST)return;
  var tip='将依次执行：① 卡1/卡2 天马/ES/Imgs 素材匹配（只补封面）→ ② 在线刮削（只保留封面）。继续？';
  if(!confirm(tip))return;
- jpost('/api/media/scrape?root='+ROOT,{mode:mode||'auto'}).then(function(r){
+ jpost('/api/media/scrape?root='+ROOT,{mode:mode||'auto',dest:DESTCFG}).then(function(r){
   if(!r||!r.ok){toast((r&&r.error)||'启动失败');return}
   toast('自动刮削已开始');ONWAS_RUNNING=true;loadState(true);
  }).catch(function(e){toast('启动失败：'+e)});
@@ -1176,19 +1373,60 @@ function runPlan(silent){
   if(!silent)toast('扫描完成：ROM '+((r.total&&r.total.roms)||0)+' 个，可补 '+((r.total&&r.total.can_slots)||0)+' 张');
  }).catch(function(e){toast('扫描失败：'+e)});
 }
+function destLabel(){
+ var f=DESTFMTS.filter(function(x){return x.id===DESTCFG.fmt})[0];
+ return f?f.label:DESTCFG.fmt;
+}
+function renderDest(){
+ var sel=document.getElementById('destFmt');if(!sel)return;
+ sel.innerHTML='';
+ DESTFMTS.forEach(function(f){
+  var o=document.createElement('option');o.value=f.id;o.textContent=f.label;
+  if(f.id===DESTCFG.fmt)o.selected=true;
+  sel.appendChild(o);
+ });
+ var inp=document.getElementById('destCustom');
+ inp.style.display=DESTCFG.fmt==='custom'?'':'none';
+ if(DESTCFG.fmt==='custom')inp.value=DESTCFG.custom||'';
+ var cur=DESTFMTS.filter(function(f){return f.id===DESTCFG.fmt})[0]||{pattern:''};
+ document.getElementById('destHint').innerHTML='封面会写入：<code>'+esc(cur.pattern)+'</code>'+
+  (DESTCFG.fmt==='custom'?'（当前自选目录：<code>'+esc(DESTCFG.custom||'')+'</code>，相对卡根）':'')+
+  '；只对之后触发的刮削 / 写入生效。';
+}
+function onDestFmt(){
+ var sel=document.getElementById('destFmt');if(!sel)return;
+ DESTCFG.fmt=sel.value;
+ renderDest();
+}
+function loadDest(){
+ return jget('/api/media/dest?root='+ROOT).then(function(r){
+  if(r&&r.ok){DESTCFG=r.dest||DESTCFG;DESTFMTS=r.formats||DESTFMTS;renderDest();}
+ }).catch(function(){});
+}
+function saveDest(){
+ var sel=document.getElementById('destFmt');if(!sel)return;
+ var fmt=sel.value,custom=(document.getElementById('destCustom').value||'').trim();
+ return jpost('/api/media/dest?root='+ROOT,{fmt:fmt,custom:custom}).then(function(r){
+  if(r&&r.ok){
+   DESTCFG=r.dest||DESTCFG;if(r.formats)DESTFMTS=r.formats;renderDest();
+   toast('已保存封面保存格式：'+destLabel());
+   if(PLAN)runPlan(true);
+  } else toast('保存失败：'+((r&&r.error)||''));
+ }).catch(function(e){toast('保存失败：'+e)});
+}
 function doApply(){
  if(BUSY||!PLAN)return;
  var reqs=[];
  PLAN.items.forEach(function(it){
   var stt=STATE[keyOf(it)];
   if(stt&&stt.slots&&stt.slots.size){
-   reqs.push({sys:it.sys,stem:it.stem,zh:stt.zh,slots:Array.from(stt.slots)});
+   reqs.push({sys:it.sys,folder:it.folder||'',stem:it.stem,rel:it.rel||'',zh:stt.zh,slots:Array.from(stt.slots)});
   }
  });
  if(!reqs.length){toast('还没有勾选要写入的素材');return}
  if(!PLAN.src_ok){toast('素材源不可用：'+(PLAN.src_error||''));return}
  var totalSlots=0;reqs.forEach(function(r){totalSlots+=r.slots.length});
- if(!confirm('将把 '+reqs.length+' 个 ROM 的 '+totalSlots+' 张图写入卡上 roms/<平台>/media/（只写缺的槽位，已有同名图会被覆盖为素材库原图）。继续？'))return;
+ if(!confirm('将把 '+reqs.length+' 个 ROM 的 '+totalSlots+' 张图按「'+destLabel()+'」写入卡上（只写缺的槽位，已有同名图会被覆盖为素材库原图）。继续？'))return;
  BUSY=true;updateBar();
  var wrap=document.getElementById('progWrap'),pb=document.getElementById('prog'),pt=document.getElementById('progTxt');
  wrap.style.display='';pb.style.width='0%';pt.textContent='准备写入…';
@@ -1225,6 +1463,7 @@ function doApply(){
 }
 runPlan(true);
 loadState(true);
+loadDest();
 </script>
 </body></html>
 """

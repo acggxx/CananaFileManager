@@ -18,6 +18,7 @@ import os
 import re
 import urllib.parse
 
+import media_dest
 # ---------- 平台表（与 core/platforms.py 一致；dict 顺序即扩展名兜底优先级） ----------
 BANANA_SYSTEMS = {
     "nds": {"name": "Nintendo DS", "ext": ("nds", "dsi", "cia", "zip", "7z")},
@@ -163,6 +164,7 @@ def scan_target(root):
     out = {"systems": {}}
     free, total = _free_total(root)
     out["free"], out["total"] = free, total
+    dest_fmt = (media_dest.load().get("fmt") or "")
     roms_root = os.path.join(root, "roms")
     if not os.path.isdir(roms_root):
         return out
@@ -269,6 +271,44 @@ def scan_target(root):
                     entry["mediaFiles"].setdefault("box", {}).setdefault(low_stem, n)
             except OSError:
                 pass
+        # 当前封面保存格式（天马 / LoongOS、SaveDeck）写在 media/<游戏名>/boxFront|cover.* 也算已有封面
+        if dest_fmt in ("loongos", "savedeck"):
+            mroot = os.path.join(base, "media")
+            if os.path.isdir(mroot):
+                try:
+                    for gn in os.listdir(mroot):
+                        gd = os.path.join(mroot, gn)
+                        if not os.path.isdir(gd):
+                            continue
+                        low_stem = gn.lower()
+                        if low_stem not in f_roms and low_stem not in entry["roms"]:
+                            continue
+                        if low_stem in fmedia.get("box", {}):
+                            continue
+                        try:
+                            gfiles = os.listdir(gd)
+                        except OSError:
+                            continue
+                        for n in gfiles:
+                            nl = n.lower()
+                            if "." not in nl:
+                                continue
+                            ex0 = nl.rsplit(".", 1)[-1]
+                            if ex0 not in ("png", "jpg", "jpeg"):
+                                continue
+                            if dest_fmt == "loongos" and not nl.startswith("boxfront."):
+                                continue
+                            if dest_fmt == "savedeck" and not nl.startswith("cover."):
+                                continue
+                            if not os.path.isfile(os.path.join(gd, n)):
+                                continue
+                            fstems["box"].add(low_stem)
+                            fmedia.setdefault("box", {})[low_stem] = n
+                            fpaths.setdefault("box", {})[low_stem] = "media/%s/%s" % (gn, n)
+                            entry["mediaFiles"].setdefault("box", {}).setdefault(low_stem, n)
+                            break
+                except OSError:
+                    pass
         entry["folders"].append(name)
         entry["mediaByFolder"][name] = fmedia
         entry["mediaPathByFolder"][name] = fpaths
@@ -387,8 +427,8 @@ def render_library(root_key, lang="zh", roots=None):
               .replace("@@PLATFORMS@@", plat_json)
               .replace("@@ROOTLINKS@@", root_links)
               .replace("@@BACKHREF@@", "/?root=" + html.escape(root_key))
-              .replace("@@STOREHREF@@", "/store?root=" + urllib.parse.quote(root_key))
-              .replace("@@THEMEHREF@@", "/themes?root=" + urllib.parse.quote(root_key))
+              .replace("@@DESTCFG@@", json.dumps(media_dest.load(), ensure_ascii=False).replace("</", "<\\/"))
+              .replace("@@DESTFMTS@@", json.dumps(media_dest.public_formats(), ensure_ascii=False).replace("</", "<\\/"))
               .replace("@@MEDIAHREF@@", "/media?root=" + urllib.parse.quote(root_key)))
     return out
 
@@ -589,8 +629,6 @@ html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
 <h1>🍌 [[brand]]</h1>
 <a class="root" href="@@BACKHREF@@">[[back]]</a>
 <span class="libtag">[[libtag]]</span>
-<a class="root" href="@@STOREHREF@@" title="商店管理">🛒 商店管理</a>
-<a class="root" href="@@THEMEHREF@@" title="主题管理">🎨 主题管理</a>
 
 <span class="sp"></span>
 <button id="wk" class="wk" onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button>
@@ -701,6 +739,8 @@ html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
 function L(zh){return zh;}
 const R=@@ROOTKEY@@;
 const P=@@PLATFORMS@@;
+const COVER_DEST=@@DESTCFG@@;
+const COVER_FMTS=@@DESTFMTS@@;
 const SYSTEMS=P.systems;
 const CHUNK=4*1024*1024;
 const SHOW_MAX=300;
@@ -1419,9 +1459,9 @@ function buildCardCoverActions(games){
  const out=[],seen={};
  function add(a){const k=a.dir+'|'+String(a.name).toLowerCase();if(seen[k])return;seen[k]=1;out.push(a);}
  for(const g of games){
-  const base='roms/'+cardFolderOf(g);
-  if(g.needBox&&g.art&&g.art.box)add({kind:'box',game:g,file:g.art.box,size:g.art.box.size||0,dir:base+'/media/box',name:artTargetName(g,g.art.box),webp:/\.webp$/i.test(g.art.box.name||'')});
-  if(g.needLabel&&g.art&&g.art.label)add({kind:'label',game:g,file:g.art.label,size:g.art.label.size||0,dir:base+'/media/label',name:artTargetName(g,g.art.label),webp:/\.webp$/i.test(g.art.label.name||'')});
+  const folder=cardFolderOf(g);
+  if(g.needBox&&g.art&&g.art.box){const t=coverDirName(g,'box',g.art.box,folder);add({kind:'box',game:g,file:g.art.box,size:g.art.box.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.box.name||'')});}
+  if(g.needLabel&&g.art&&g.art.label){const t=coverDirName(g,'label',g.art.label,folder);add({kind:'label',game:g,file:g.art.label,size:g.art.label.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.label.name||'')});}
  }
  return out;
 }
@@ -1650,14 +1690,33 @@ function asDlgOptsHtml(){
  h+='<div class="asd-t">'+L('刮削类型')+'</div><div class="asd-opt">';
  h+=ck('box',L('封面（box）'),ASD.slots.box,false,'本地/掌机/服务器都可补','asDlgSetSlot');
  h+='</div>';
+ h+='<div class="asd-t">'+L('封面保存格式')+'</div><div class="asd-opt">';
+ h+='<select id="asdDestFmt" onchange="asDlgDestFmt(this.value)">';
+ (ASD.fmts||[]).forEach(function(f){
+  h+='<option value="'+esc(f.id)+'"'+(f.id===ASD.dest.fmt?' selected':'')+'>'+esc(f.label)+'</option>';
+ });
+ h+='</select>';
+ h+='<input id="asdDestCustom" type="text" value="'+esc(ASD.dest.custom||'')+'" placeholder="'+esc(L('自选目录（相对卡根，可用 {sys} {folder} 占位）'))+'" style="display:'+(ASD.dest.fmt==='custom'?'':'none')+';min-width:200px">';
+ h+='</div>';
+ (function(){
+  const cur=(ASD.fmts||[]).filter(function(f){return f.id===ASD.dest.fmt})[0];
+  if(cur)h+='<div class="hint" style="margin-top:4px">'+esc(L('封面会写入：'))+'<code>'+esc(cur.pattern)+'</code>'+(ASD.dest.fmt==='custom'?'（'+esc(L('当前自选目录：'))+esc(ASD.dest.custom||'')+'）':'')+'</div>';
+ })();
  let note='';
  if(!ASD.devAvail)note+=(note?' ':'')+L('在线刮削不可用，已自动跳过。');
  if(ASD.stages.device)note+=(note?' ':'')+L('提示：在线刮削只能整卡运行，选部分平台/游戏时只保留所选范围的封面。');
  if(note)h+='<div class="hint" style="margin-top:6px">'+esc(note)+'</div>';
  return h;
 }
+function asDlgDestFmt(v){
+ if(!ASD)return;
+ const c=$('asdDestCustom');if(c)ASD.dest.custom=(c.value||'').trim();
+ ASD.dest.fmt=v;
+ asDlgRender();
+}
 function asDlgRender(){
  const body=$('asdBody');if(!body||!ASD)return;
+ const ci=$('asdDestCustom');if(ci&&ASD&&ASD.dest)ASD.dest.custom=(ci.value||'').trim();
  const d=ASD.data;
  let h='<div class="asd-t">'+L('平台（可多选）')+'</div><div class="asd-chips">';
  for(const s of (d.systems||[])){
@@ -1684,7 +1743,8 @@ function asDlgPayload(){
  if(!stages.length){toast(L('至少选择一个刮削阶段'));return null;}
  ['box'].forEach(function(k){if(ASD.slots[k])slots.push(k)});
  if(!slots.length){toast(L('至少选择一个刮削类型'));return null;}
- return {systems:sys,games:(r.sel.length===r.all.length)?[]:r.sel.map(function(g){return g.key}),stages:stages,slots:slots};
+ const ci=$('asdDestCustom');if(ci&&ASD.dest)ASD.dest.custom=(ci.value||'').trim();
+ return {systems:sys,games:(r.sel.length===r.all.length)?[]:r.sel.map(function(g){return g.key}),stages:stages,slots:slots,dest:{fmt:ASD.dest.fmt,custom:ASD.dest.custom}};
 }
 function openAutoScrapeDlg(){
  if(up.running){toast(L('正在传输中，等传输结束再刮削'));return;}
@@ -1693,8 +1753,11 @@ function openAutoScrapeDlg(){
  jget('/api/media/games?root='+e(R)).then(function(d){
   if(!d||!d.ok){toast((d&&d.error)||L('读取 ROM 列表失败'));return;}
   const devAvail=!!(d.device&&d.device.available);
+  const dcfg=d.dest||COVER_DEST||{fmt:'loongos',custom:''};
   ASD={data:d,systems:{},games:{},q:'',stages:{local:true,device:devAvail},
-       slots:{box:true},devAvail:devAvail};
+       slots:{box:true},devAvail:devAvail,
+       dest:{fmt:dcfg.fmt||'loongos',custom:dcfg.custom||''},
+       fmts:(d.formats||COVER_FMTS||[])};
   for(const s of (d.systems||[]))ASD.systems[s.id]=true;
   for(const g of (d.games||[]))ASD.games[g.key]=true;
   const db=$('dlgBody');
@@ -1707,6 +1770,7 @@ function openAutoScrapeDlg(){
    if(ans!=='go'){ASD=null;return;}
    const payload=asDlgPayload();
    if(!payload){return;}
+   COVER_DEST.fmt=payload.dest.fmt;COVER_DEST.custom=payload.dest.custom;
    ASD=null;
    jpost('/api/media/scrape?root='+e(R),payload).then(function(r){
     if(!r||!r.ok){toast((r&&r.error)||L('启动失败'));return;}
@@ -2110,6 +2174,25 @@ async function ensureDir(rel){
  }
  DIRS[rel]=cur;return cur;
 }
+function destPathRel(fmt,sys,folder,slot,stem,ext,custom){
+ const f=folder||sys;
+ if(fmt==='banana')return {dir:'roms/'+f+'/media/'+slot,name:stem+ext};
+ if(fmt==='loongos')return {dir:'roms/'+f+'/media/'+stem,name:'boxFront'+ext};
+ if(fmt==='savedeck')return {dir:'roms/'+f+'/media/'+stem,name:'cover'+ext};
+ if(fmt==='esde')return {dir:'ES-DE/downloaded_media/'+sys+'/'+(slot==='label'?'marquees':'covers'),name:stem+ext};
+ let t=String(custom||'covers/{folder}').replace(/\{sys\}/g,sys).replace(/\{folder\}/g,f).replace(/\{slot\}/g,slot||'box');
+ const segs=t.replace(/\\/g,'/').split('/').filter(function(x){return x&&x!=='.'&&x!=='..'});
+ return {dir:segs.join('/')||'covers',name:stem+ext};
+}
+function coverDirName(g,slot,file,baseFolder){
+ const cfg=COVER_DEST||{fmt:'banana',custom:''};
+ const fmt=cfg.fmt||'banana';
+ const stem=g.artStem||String(g.stem||'').toLowerCase();
+ let ext=(String((file&&file.name)||'').match(/\.[^.]+$/)||[''])[0].toLowerCase();
+ if(ext==='.jpeg')ext='.jpg';
+ if(ext!=='.png'&&ext!=='.jpg')ext='.png';
+ return destPathRel(fmt,g.sys||'',baseFolder||g.folder||g.sys||'',slot,stem,ext,cfg.custom||'');
+}
 function artTargetName(g,file){
  const stem=g.artStem||g.stem.toLowerCase();
  let ext=(String(file.name).match(/\.[^.]+$/)||[''])[0].toLowerCase();
@@ -2123,8 +2206,8 @@ function buildActions(games){
  for(const g of games){
   const base='roms/'+g.sys;
   if(g.needRom)add({kind:'rom',game:g,file:g.file,size:g.file.size||0,dir:g.dir?(base+'/'+g.dir):base,name:g.file.name});
-  if(g.needBox&&g.art.box)add({kind:'box',game:g,file:g.art.box,size:g.art.box.size||0,dir:base+'/media/box',name:artTargetName(g,g.art.box),webp:/\.webp$/i.test(g.art.box.name)});
-  if(g.needLabel&&g.art.label)add({kind:'label',game:g,file:g.art.label,size:g.art.label.size||0,dir:base+'/media/label',name:artTargetName(g,g.art.label),webp:/\.webp$/i.test(g.art.label.name)});
+  if(g.needBox&&g.art.box){const t=coverDirName(g,'box',g.art.box,g.sys);add({kind:'box',game:g,file:g.art.box,size:g.art.box.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.box.name)});}
+  if(g.needLabel&&g.art.label){const t=coverDirName(g,'label',g.art.label,g.sys);add({kind:'label',game:g,file:g.art.label,size:g.art.label.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.label.name)});}
  }
  return out;
 }
