@@ -107,13 +107,17 @@ def _first_existing(paths):
 
 
 CJK = _first_existing([
+    # 随包字体：fusion-pixel 像素字体（含中文 + 拉丁字形），LoongOS 上必须优先用它，
+    # 因为 /loong/default_font.ttf 只有界面用到的少量汉字，显示「香蕉全能管理器」会是方块。
+    os.path.join(_HERE, "fonts", "fusion-pixel-12px-proportional-zh_hans.ttf"),
     "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.ttf",
     "/usr/share/banana/rnds/fonts/fusion-pixel-12px-proportional-zh_hans.otf",
-    "/loong/default_font.ttf",
-] + sorted(glob.glob("/usr/share/banana/**/fonts/*zh*.*", recursive=True))
+] + sorted(glob.glob(os.path.join(_HERE, "fonts", "*zh*.*")))
+  + sorted(glob.glob("/usr/share/banana/**/fonts/*zh*.*", recursive=True))
   + sorted(glob.glob("/usr/share/banana/**/fonts/*CJK*.*", recursive=True))
   + sorted(glob.glob("/usr/share/banana/**/fonts/*Noto*.*", recursive=True))
   + sorted(glob.glob("/mnt/sdcard/roms/ports/*/fonts/*Noto*.*", recursive=True))
+  + ["/userdata/app/filemanager/res/DroidSansFallback.ttf"]
   + sorted(glob.glob("/usr/share/fonts/**/*.ttf", recursive=True)))
 
 LATIN = _first_existing([
