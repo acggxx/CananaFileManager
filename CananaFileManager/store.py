@@ -437,7 +437,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.25"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.26"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -1389,7 +1389,6 @@ def _port_find_units(root):
     mode=overlay → ports 根（如 roms/ports/ 或平铺的 Game.sh + Game/ + images/），内容直接合并进 roms/ports
     """
     units = []
-    RES_DIRS = {"images", "media", "libs", "exlibs", "config", "autoinstall", "themes", "fonts"}
 
     def sh_stems(d):
         try:
@@ -1412,25 +1411,14 @@ def _port_find_units(root):
             return
         stems = sh_stems(d)
         if stems:
+            # 这一层就是 Ports 根（例如 包名/Ports/Balatro for RGDSplus.sh + BalatroDual/）：
+            # 同级子文件夹（如 BalatroDual/ 里的 launch.sh、installer/ 等）是 Ports 的负载文件，
+            # 不再往里递归寻找启动脚本，避免把 launch.sh / dual_touch.sh 等误识别成新 Ports。
             base = os.path.basename(d)
             if len(stems) == 1 and base.lower() == stems[0].lower():
                 units.append({"mode": "folder", "dir": d, "stem": stems[0], "base": base})
-                return
-            units.append({"mode": "overlay", "dir": d, "stems": stems})
-            try:
-                subs = sorted(os.listdir(d))
-            except OSError:
-                subs = []
-            stemlow = set(s.lower() for s in stems)
-            for n in subs:
-                if n.startswith("."):
-                    continue
-                p = os.path.join(d, n)
-                if not os.path.isdir(p) or os.path.islink(p):
-                    continue
-                if n.lower() in RES_DIRS or n.lower() in stemlow:
-                    continue
-                walk(p, depth + 1)
+            else:
+                units.append({"mode": "overlay", "dir": d, "stems": stems})
             return
         try:
             subs = sorted(os.listdir(d))

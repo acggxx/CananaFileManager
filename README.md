@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.25**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.26**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -132,7 +132,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.25.tar.gz -C /data
+tar xzf CananaFileManager-1.0.26.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -149,7 +149,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.25
+python3 tools/make-local-package.py 1.0.26
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -157,10 +157,10 @@ python3 tools/make-local-package.py 1.0.25
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.25
+python3 tools/make-store-package.py 1.0.26
 ```
 
-输出 `dist/CananaFileManager-1.0.25-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.26-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -171,7 +171,7 @@ python3 tools/make-store-package.py 1.0.25
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.25`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.26`
 
 ## 安全
 
@@ -219,6 +219,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.0.26**（CFM 纯中文独立版）— 优化「导入 Ports」识别：目录里一旦有 Ports 启动脚本（如 `包名/Ports/游戏.sh`），这一层即 Ports 根，同级子文件夹（如 `BalatroDual/` 中的 `launch.sh`、`dual_touch.sh`、`installer/install.sh`）作为该 Ports 的负载整体原样放置，不再递归探测内部脚本，避免误识别出多余 Ports 条目。
 - **1.0.25**（CFM 纯中文独立版）— 商店「导入本地应用」「导入 Ports」增加进度条显示：上传 ZIP 时实时显示当前文件上传百分比与已上传 / 总大小，上传完成后进度条变为条纹动画提示「已上传，解压识别中…」，多文件导入时按整体进度推进并标注「第 i/n 个」；导入期间按钮禁用防重复提交。
 - **1.0.24**（CFM 纯中文独立版）— 商店离线导入与本地 Ports 管理：① 网页端文件管理删除工具栏「🎮 智能传游戏」按钮（上传文件 / 文件夹照常使用）；② 商店管理「🔄 刷新商店目录」右侧新增「📥 导入本地应用」与「🧩 导入 Ports」：直接上传 ZIP 压缩包离线安装，支持多级文件识别与多级嵌套 ZIP 自动解压（最多 4 层，支持合集套合集，单包上限 2 GB / 解压总量 8 GB / 文件数 30000，防路径穿越与符号链接逃逸）；本地应用按机内原有布局放到 `/data/store/apps/<id>/`，写入磁贴 `/data/store/tiles/<名称>.sh`、`gamelist.xml` 菜单条目与 `/data/store/tiles/images/<id>-icon.*` 图标，脚本自动加执行位；管理器自身包会校验版本并拒绝降级覆盖；Ports 按 `/data/roms/ports/` 原有布局放置（单脚本 + 同名文件夹自动生成包装启动器、整包多脚本合并部署），图标自动收集到 `images/<名称>.*` 或保留同名图片，写入 Ports `gamelist.xml` 条目；导入结果卡片逐项显示成功 / 失败原因；③ 商店管理「📦 本地应用」右侧新增「🎮 本地 Ports」页签，列出卡上全部 Ports 游戏（名称、图标、路径、大小），支持卸载并清除启动脚本、同名文件夹、图标与菜单条目，无残留；PortMaster 等系统组件只读保护；④ 游戏管理不再识别 / 显示 Ports 目录（平台数 22 → 21）。
 - **1.0.23**（CFM 纯中文独立版）— 网页端文件管理改版（参考 MT 管理器）+ 文本在线编辑：① 电脑网页端顶部「防休眠」按钮左侧显示版本号与署名「v1.0.23 · Power by acggxx」；② 电脑端与手机竖屏的文件管理重新排版（MT 风格）：圆角表卡、悬停高亮、选中左侧蓝条、按扩展名显示图标、文本行带 ✎ 标记与「编辑」按钮；手机竖屏每行「复选框 | 名称 | 大小 / 时间」三段式，底部固定操作条（上传文件 / 文件夹 / 粘贴），选中后吸底显示全选 / ZIP / 复制 / 移动 / 删除 / 取消，长按 0.45 秒进入多选并带震动反馈；③ 电脑端新增**鼠标右键菜单**：右键文件 / 文件夹弹出「打开、打开编辑（文本）、下载、打包下载 ZIP、复制、移动、重命名、删除」，右键多选区域可批量 ZIP / 复制 / 移动 / 删除 / 取消选择，右键空白处可刷新列表、全选、取消选择、粘贴、新建文件夹、上传文件；④ 电脑端新增**鼠标框选**：在列表空白处按住左键拖出选框，划过的行自动选中（Ctrl 追加，拖到列表边缘自动滚动）；⑤ 文件管理里 **md / txt 等文本文件支持在线打开、编辑、保存**：点击文本文件（或「编辑」/ 右键「打开编辑」）打开编辑器，带行号、Markdown 实时预览、自动换行、Ctrl+S 保存、Esc 关闭、Tab 插入缩进、未保存关闭二次确认；后端新增 `GET /api/text` 与 `POST /api/text/save`（自动识别 UTF-8 / UTF-8 BOM / GB18030 / Latin-1，保存沿用原编码与权限位，同目录临时文件原子替换，拒绝二进制文件，读取上限 2 MB / 保存上限 4 MB）；支持扩展名 `.md .markdown .txt .text .log .json .js .ts .css .html .htm .xml .yaml .yml .ini .cfg .conf .csv .tsv .sh .py .c .h .cpp .hpp .java .go .rs .lua .toml .properties .srt .nfo .m3u` 及 README / LICENSE 等无扩展名文本；⑥ 修复切换目录后机内粘贴目标选择状态未重置的问题。
