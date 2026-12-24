@@ -34,7 +34,6 @@ BANANA_SYSTEMS = {
     "3ds": {"name": "Nintendo 3DS", "ext": ("3ds", "cci", "cxi", "app", "cia", "3dsx", "zip", "7z")},
     "gameandwatch": {"name": "Game & Watch", "ext": ("zip",)},
     "pico-8": {"name": "PICO-8", "ext": ("p8", "p8.png")},
-    "ports": {"name": "Ports", "ext": ("sh",)},
     "psp": {"name": "PSP", "ext": ("iso", "cso", "chd", "pbp")},
     "ps2": {"name": "PlayStation 2", "ext": ("iso", "chd", "cso", "bin", "cue", "m3u", "zip", "7z")},
     "arcade": {"name": "Arcade (FBNEO)", "ext": ("zip", "7z")},

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.23）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.24）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -8,7 +8,7 @@ data/cert，本机有 openssl 时也可现生成）；浏览器提示证书不�
 
 功能：目录浏览 / 下载 / 上传（多选）/ 删除 / 重命名 / 新建文件夹；两个根
 （卡1 /data、卡2 /run/sd2 插着才显示）；排序、多选后一次打包下载 / 复制 / 移动 / 删除；
-游戏管理（22 平台 ROM 识别与封面匹配）、商店管理（在线安装 / 更新 / 卸载 BananaLinux 商店应用）。
+游戏管理（21 平台 ROM 识别与封面匹配）、商店管理（在线安装 / 更新 / 卸载 BananaLinux 商店应用，并支持导入本地应用 / Ports 与本地 Ports 管理）。
 """
 import os
 import sys
@@ -91,7 +91,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.0.23"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.0.24"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -2262,7 +2262,7 @@ html.dark main>table tr.picked{background:#1d2c3d}
 <div class="bar"><span class="upbtns"><button onclick="document.getElementById('u').click()">⬆ 上传文件</button>
 <input id="u" type="file" multiple style="display:none" onchange="upload(this)">
 <button onclick="document.getElementById('ud').click()">📁 上传文件夹</button>
-<input id="ud" type="file" multiple webkitdirectory directory style="display:none" onchange="uploadDir(this)"></span>@@BKBTNS@@<span class="upbtns"><button onclick="document.getElementById('ur').click()" title="按游戏后缀自动归类到 roms/<机种>/ 目录">🎮 智能传游戏</button><input id="ur" type="file" multiple style="display:none" onchange="uploadRom(this)"></span>
+<input id="ud" type="file" multiple webkitdirectory directory style="display:none" onchange="uploadDir(this)"></span>@@BKBTNS@@
 <input id="nd" placeholder="新文件夹名"><button onclick="mkAsk()">新建文件夹</button>
 <button id="paste" class="off" disabled onclick="pasteClip()" title="先点某个文件的「复制」或「移动」">📋 粘贴</button>
 <button id="clipx" style="display:none" onclick="clipClear()" title="取消这次复制 / 移动并清空剪贴板">✕ 取消</button>
@@ -2401,14 +2401,6 @@ function upUI(o){
  if(o.eta!=null&&o.eta!==L.eta){L.eta=o.eta;UE.eta.textContent=o.eta}
  if(o.cnt!=null&&o.cnt!==L.cnt){L.cnt=o.cnt;UE.cnt.textContent=o.cnt}}
 
-const ROM_MAP={nds:"roms/nds",gba:"roms/gba",gbc:"roms/gbc",gb:"roms/gb",nes:"roms/nes",fds:"roms/fds",sfc:"roms/snes",smc:"roms/snes",iso:"roms/psp",cso:"roms/psp",chd:"roms/psx",pbp:"roms/psx",z64:"roms/n64",n64:"roms/n64",v64:"roms/n64",md:"roms/megadrive",gen:"roms/megadrive",smd:"roms/megadrive",cia:"roms/3ds","3ds":"roms/3ds",p8:"roms/pico-8",gg:"roms/gamegear",sms:"roms/mastersystem",pce:"roms/pcengine",ws:"roms/wonderswan",wsc:"roms/wonderswancolor",ngp:"roms/ngp",ngc:"roms/ngpc",d64:"roms/c64",prg:"roms/c64"};
-function uploadRom(inp){
- let fs=[...inp.files];if(!fs.length)return;inp.value="";
- enqueue(fs.map(f=>{
-  let ext=(f.name.split(".").pop()||"").toLowerCase();
-  return {f:f,sub:ROM_MAP[ext]||"roms"};
- }),{path:"",folder:""});
-}
 function upload(inp){
  let fs=[...inp.files];if(!fs.length)return;inp.value='';
  /* 续传走自己的临时文件框，这里只管普通上传，互不干扰 */
@@ -5247,6 +5239,47 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 500)
             return self._json(res)
+
+        # ---------- 商店管理：导入本地应用 / 导入本地 Ports（请求体为 ZIP 字节，?kind=app|ports&name=文件名） ----------
+        if u.path == "/api/store/import":
+            if _storepage is None:
+                return self._json({"ok": False, "error": "store module missing"}, 404)
+            kind = (q.get("kind") or ["app"])[0]
+            name = (q.get("name") or [""])[0]
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0:
+                return self._json({"ok": False, "error": "上传内容为空"}, 400)
+            lim = getattr(_storepage, "MAX_IMPORT_ZIP", 2 << 30)
+            if n > lim:
+                self.close_connection = True
+                return self._json({"ok": False, "error": "压缩包太大（%s，上限 %s）" % (human_size(n), human_size(lim))}, 413)
+            tmp = None
+            try:
+                os.makedirs(STATE_DIR, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=STATE_DIR, prefix="import-", suffix=".zip", delete=False) as tf:
+                    tmp = tf.name
+                    got = 0
+                    while got < n:
+                        b = self.rfile.read(min(1 << 20, n - got))
+                        if not b:
+                            break
+                        tf.write(b)
+                        got += len(b)
+                if got < n:
+                    return self._json({"ok": False, "error": "上传中断，请重试"}, 400)
+                res = _storepage.import_upload(kind, name, tmp)
+                return self._json(res)
+            except Exception as e:
+                return self._json({"ok": False, "error": "导入失败：%s" % e}, 500)
+            finally:
+                if tmp:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
 
         # ---------- 主题管理：导入本地主题 ZIP（请求体为 ZIP 字节，?name=文件名） ----------
         if u.path == "/api/themes/import":
