@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.24**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.25**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -24,7 +24,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **胖头鱼魔改主题包（Edge 3D）**：主题管理「📥 导入本地主题」支持上传 Edge 3D 主题包 ZIP（根目录主题 JSON 带 `edge3d` 标记 + `edge3d/` 负载）：校验包内 `SHA256SUMS.txt` 后安装到 `/data/store/apps/edge-3d` 并注册 Apps 开关，主题库只放入口标记 JSON 与图标（类型显示「魔改」）；导入不自动启用，点「应用主题」直接把掌机主菜单切到 Edge 3D 界面（不写 `theme` 设置），「恢复默认主题」时若正在 Edge 3D 会先切回原版；Edge 3D 运行时应用普通主题会保持 Edge 3D 界面不被打断。
 - **素材刮削 · 在线刮削**：默认先走掌机自带 `banana-scrape` 封面刮削，刮不到的再走在线素材库 API（地址与密钥只在卡上 `banana/cfm_media_online.json` 配置，不入库不显示）兜底；当前是胖头鱼魔改主题（`dsog_*` / `DS Original *`）时解锁 `cart` 实体卡带 / `label` 卡带标签槽位
 - **素材刮削**：页头「🖼 素材刮削」，掌机端直接读卡上素材 zip，给 GB/GBC/GBA/NDS 的 ROM 补**封面 / 实体卡带 / 卡带标签**（`roms/<平台>/media/<box|cart|label>/<ROM名>.<png|jpg>`）；随包索引 `media_index.json.gz`，T1 精确默认勾选、T2/T3 候选人工确认，写入逐文件 fsync + os.sync 落盘
-- **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）；支持「📥 导入本地应用」与「🧩 导入 Ports」上传 ZIP（含多级目录与多级嵌套 ZIP，最多 4 层）直接安装，新增「🎮 本地 Ports」页签查看 / 卸载卡上 Ports 游戏（图标自动识别、卸载无残留）
+- **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）；支持「📥 导入本地应用」与「🧩 导入 Ports」上传 ZIP（含多级目录与多级嵌套 ZIP，最多 4 层）直接安装并显示上传 / 解压进度条，新增「🎮 本地 Ports」页签查看 / 卸载卡上 Ports 游戏（图标自动识别、卸载无残留）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
 - **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（临时接管 `/run/banana/transfer.pid` 与 `game.pid`，合盖也不断连）、下屏署名「Power by acggxx」
@@ -77,7 +77,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 页头「🛒 商店管理」进入（在「🎮 游戏管理」右侧）。在线商店列出 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支 `store/catalog.json` 里的全部商店应用：图标、简介、开发者、分类、已装 / 最新版本与状态，支持搜索与状态筛选；「本地应用」列出已安装的商店应用与 `/data/store/apps` 里未收录的本地目录。安装 / 更新 / 卸载交给 BananaOS 自带的商店管理器（`rocknixds-store`）执行，下载地址、sha256 校验、文件布局与掌机菜单磁贴的写入方式与掌机上的 Store 一致。
 
 - **在线商店**：应用卡片显示已装 / 最新版本，可安装、更新、卸载、查看详情与截图；右上角「🔄 刷新商店目录」联网刷新目录与最新版本
-- **导入本地应用 / 导入 Ports**：「🔄 刷新商店目录」右侧的「📥 导入本地应用」「🧩 导入 Ports」支持直接上传 ZIP 压缩包（可一次选多个）离线安装：自动识别多级目录结构，并自动解压多级嵌套 ZIP（最多 4 层，支持合集套合集）；本地应用按机内原有规则放到 `/data/store/apps/<id>/` 并写入磁贴 `/data/store/tiles/<名称>.sh`、`gamelist.xml` 条目与图标；Ports 按其原有结构放到 `/data/roms/ports/`（启动脚本 + 同名文件夹，或整包合并）并自动识别 `images/` 或同名图标，写入 Ports 菜单条目；导入结果显示每个成功 / 失败项及原因，管理器自身包会校验版本、拒绝降级覆盖
+- **导入本地应用 / 导入 Ports**：「🔄 刷新商店目录」右侧的「📥 导入本地应用」「🧩 导入 Ports」支持直接上传 ZIP 压缩包（可一次选多个）离线安装：自动识别多级目录结构，并自动解压多级嵌套 ZIP（最多 4 层，支持合集套合集）；本地应用按机内原有规则放到 `/data/store/apps/<id>/` 并写入磁贴 `/data/store/tiles/<名称>.sh`、`gamelist.xml` 条目与图标；Ports 按其原有结构放到 `/data/roms/ports/`（启动脚本 + 同名文件夹，或整包合并）并自动识别 `images/` 或同名图标，写入 Ports 菜单条目；导入时显示进度条（上传百分比、已传 / 总大小、解压识别动画、多文件整体进度），导入结果显示每个成功 / 失败项及原因，管理器自身包会校验版本、拒绝降级覆盖
 - **本地应用**：查看已安装应用版本与占用，支持卸载；系统内置应用可隐藏 / 恢复；未收录的本地目录（含本地导入的）会连同磁贴、菜单条目与图片一起清掉
 - **本地 Ports**：「📦 本地应用」右侧的「🎮 本地 Ports」页签列出 `/data/roms/ports` 下全部 Ports 游戏（名称、图标、占用），可查看图标与卸载；卸载会清掉启动脚本、同名文件夹、导入的图标与菜单条目，不留下残留文件；PortMaster 等系统组件只读保护、不可卸载
 - **下载**：安装包优先走 GitHub 镜像（`gh-proxy.com` → `ghfast.top`），镜像不通自动切换直连；下载时弹窗显示进度条、已下载 / 总大小、百分比、实时速度与下载来源；下载中弹窗右下角有「✕ 取消下载」按钮（刷新目录时为「✕ 取消刷新」），点了立即停止下载并清理 `.part` 与临时目录；pinned 直链应用同样先走镜像下载并校验大小与 sha256
@@ -132,7 +132,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.0.24.tar.gz -C /data
+tar xzf CananaFileManager-1.0.25.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -149,7 +149,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.0.24
+python3 tools/make-local-package.py 1.0.25
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -157,10 +157,10 @@ python3 tools/make-local-package.py 1.0.24
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.0.24
+python3 tools/make-store-package.py 1.0.25
 ```
 
-输出 `dist/CananaFileManager-1.0.24-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.0.25-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -171,7 +171,7 @@ python3 tools/make-store-package.py 1.0.24
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.24`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.25`
 
 ## 安全
 
@@ -219,6 +219,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.0.25**（CFM 纯中文独立版）— 商店「导入本地应用」「导入 Ports」增加进度条显示：上传 ZIP 时实时显示当前文件上传百分比与已上传 / 总大小，上传完成后进度条变为条纹动画提示「已上传，解压识别中…」，多文件导入时按整体进度推进并标注「第 i/n 个」；导入期间按钮禁用防重复提交。
 - **1.0.24**（CFM 纯中文独立版）— 商店离线导入与本地 Ports 管理：① 网页端文件管理删除工具栏「🎮 智能传游戏」按钮（上传文件 / 文件夹照常使用）；② 商店管理「🔄 刷新商店目录」右侧新增「📥 导入本地应用」与「🧩 导入 Ports」：直接上传 ZIP 压缩包离线安装，支持多级文件识别与多级嵌套 ZIP 自动解压（最多 4 层，支持合集套合集，单包上限 2 GB / 解压总量 8 GB / 文件数 30000，防路径穿越与符号链接逃逸）；本地应用按机内原有布局放到 `/data/store/apps/<id>/`，写入磁贴 `/data/store/tiles/<名称>.sh`、`gamelist.xml` 菜单条目与 `/data/store/tiles/images/<id>-icon.*` 图标，脚本自动加执行位；管理器自身包会校验版本并拒绝降级覆盖；Ports 按 `/data/roms/ports/` 原有布局放置（单脚本 + 同名文件夹自动生成包装启动器、整包多脚本合并部署），图标自动收集到 `images/<名称>.*` 或保留同名图片，写入 Ports `gamelist.xml` 条目；导入结果卡片逐项显示成功 / 失败原因；③ 商店管理「📦 本地应用」右侧新增「🎮 本地 Ports」页签，列出卡上全部 Ports 游戏（名称、图标、路径、大小），支持卸载并清除启动脚本、同名文件夹、图标与菜单条目，无残留；PortMaster 等系统组件只读保护；④ 游戏管理不再识别 / 显示 Ports 目录（平台数 22 → 21）。
 - **1.0.23**（CFM 纯中文独立版）— 网页端文件管理改版（参考 MT 管理器）+ 文本在线编辑：① 电脑网页端顶部「防休眠」按钮左侧显示版本号与署名「v1.0.23 · Power by acggxx」；② 电脑端与手机竖屏的文件管理重新排版（MT 风格）：圆角表卡、悬停高亮、选中左侧蓝条、按扩展名显示图标、文本行带 ✎ 标记与「编辑」按钮；手机竖屏每行「复选框 | 名称 | 大小 / 时间」三段式，底部固定操作条（上传文件 / 文件夹 / 粘贴），选中后吸底显示全选 / ZIP / 复制 / 移动 / 删除 / 取消，长按 0.45 秒进入多选并带震动反馈；③ 电脑端新增**鼠标右键菜单**：右键文件 / 文件夹弹出「打开、打开编辑（文本）、下载、打包下载 ZIP、复制、移动、重命名、删除」，右键多选区域可批量 ZIP / 复制 / 移动 / 删除 / 取消选择，右键空白处可刷新列表、全选、取消选择、粘贴、新建文件夹、上传文件；④ 电脑端新增**鼠标框选**：在列表空白处按住左键拖出选框，划过的行自动选中（Ctrl 追加，拖到列表边缘自动滚动）；⑤ 文件管理里 **md / txt 等文本文件支持在线打开、编辑、保存**：点击文本文件（或「编辑」/ 右键「打开编辑」）打开编辑器，带行号、Markdown 实时预览、自动换行、Ctrl+S 保存、Esc 关闭、Tab 插入缩进、未保存关闭二次确认；后端新增 `GET /api/text` 与 `POST /api/text/save`（自动识别 UTF-8 / UTF-8 BOM / GB18030 / Latin-1，保存沿用原编码与权限位，同目录临时文件原子替换，拒绝二进制文件，读取上限 2 MB / 保存上限 4 MB）；支持扩展名 `.md .markdown .txt .text .log .json .js .ts .css .html .htm .xml .yaml .yml .ini .cfg .conf .csv .tsv .sh .py .c .h .cpp .hpp .java .go .rs .lua .toml .properties .srt .nfo .m3u` 及 README / LICENSE 等无扩展名文本；⑥ 修复切换目录后机内粘贴目标选择状态未重置的问题。
 - **1.0.22**（CFM 纯中文独立版）— 「🖼 素材刮削」新增在线刮削与胖头鱼主题显示能力（详见 [CananaFileManager/README.md](CananaFileManager/README.md)）。

@@ -437,7 +437,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.24"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.0.25"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -2896,6 +2896,10 @@ html.dark header .wk.onwarn{background:#4a3a0f;border-color:#6b5416;color:#ffe9b
 .jelap{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
 .impcard{padding:11px 13px}
 .imphead{font-size:13px;font-weight:600;margin-bottom:6px}
+.impbar{height:7px;border-radius:99px;background:rgba(128,128,128,.22);overflow:hidden;margin:4px 0 7px;position:relative}
+.impbar>i{display:block;height:100%;width:0;background:#3b82f6;border-radius:99px;transition:width .18s linear}
+.impbar.busy>i{background-image:linear-gradient(45deg,rgba(255,255,255,.32) 25%,transparent 25%,transparent 50%,rgba(255,255,255,.32) 50%,rgba(255,255,255,.32) 75%,transparent 75%,transparent);background-size:18px 18px;animation:impstripes .6s linear infinite}
+@keyframes impstripes{from{background-position:0 0}to{background-position:18px 0}}
 .impmsg{font-size:12px;color:var(--muted);line-height:1.6;word-break:break-all}
 .improw{display:flex;align-items:flex-start;gap:6px;font-size:12.5px;line-height:1.7;padding:2px 0;word-break:break-word}
 .improw .impi{flex:none;width:14px;text-align:center}
@@ -3203,13 +3207,22 @@ function doImport(kind, inp){
  if(JOB&&JOB.state==='running'){ toast('已有商店任务正在进行，请等它结束'); return; }
  IMP_BUSY=true; setImpBusy(true);
  var resEl=$('impRes');
- resEl.innerHTML='<div class="card impcard"><div class="imphead">⏳ 正在导入'+(kind==='ports'?' Ports':'本地应用')+'…</div><div id="impProg" class="impmsg"></div></div>';
- var all=[], chain=Promise.resolve();
- fs.forEach(function(f){
+ resEl.innerHTML='<div class="card impcard"><div class="imphead">⏳ 正在导入'+(kind==='ports'?' Ports':'本地应用')+'…</div><div class="impbar" id="impBar"><i id="impBarFill"></i></div><div id="impProg" class="impmsg"></div></div>';
+ var all=[], chain=Promise.resolve(), n=fs.length;
+ fs.forEach(function(f, i){
   chain=chain.then(function(){
-   return impOne(kind, f, function(pct){
-    var pr=$('impProg'); if(pr) pr.textContent=f.name+(pct>=0?' · 上传 '+pct+'%':' · 解压识别中…');
-   }).then(function(r){ all.push({file:f.name, r:r}); });
+   setImpBar((i / n) * 100, false);
+   var pr=$('impProg'); if(pr) pr.textContent='第 '+(i+1)+'/'+n+' 个：'+f.name+' · 准备上传…';
+   return impOne(kind, f, function(pct, loaded, total, phase){
+    var pr=$('impProg'); if(!pr) return;
+    if(phase==='proc'){
+     setImpBar(((i + 0.94) / n) * 100, true);
+     pr.textContent='第 '+(i+1)+'/'+n+' 个：'+f.name+' · 已上传，解压识别中…';
+    } else {
+     setImpBar(((i + (pct / 100) * 0.9) / n) * 100, false);
+     pr.textContent='第 '+(i+1)+'/'+n+' 个：'+f.name+' · 上传 '+pct+'%'+(total ? '（'+fmtSize(loaded)+' / '+fmtSize(total)+'）' : '');
+    }
+   }).then(function(r){ setImpBar(((i + 1) / n) * 100, false); all.push({file:f.name, r:r}); });
   });
  });
  chain.then(function(){
@@ -3219,12 +3232,25 @@ function doImport(kind, inp){
   load(false);
  }).catch(function(err){ setImpBusy(false); toast('导入失败：'+err); });
 }
+function fmtSize(b){
+ if(b==null || isNaN(b)) return '';
+ if(b<1024) return Math.round(b)+' B';
+ var u=['KB','MB','GB'], i=-1;
+ do{ b/=1024; i++; }while(b>=1024 && i<u.length-1);
+ return b.toFixed(b>=10?1:2)+' '+u[i];
+}
+function setImpBar(pct, busy){
+ var fill=$('impBarFill'), bar=$('impBar');
+ if(fill) fill.style.width=Math.max(0,Math.min(100,pct))+'%';
+ if(bar) bar.className='impbar'+(busy?' busy':'');
+}
 function impOne(kind, file, onp){
  return new Promise(function(resolve){
   var xhr=new XMLHttpRequest();
   xhr.open('POST','/api/store/import?kind='+encodeURIComponent(kind)+'&name='+encodeURIComponent(file.name));
   xhr.setRequestHeader('Content-Type','application/zip');
-  xhr.upload.onprogress=function(ev){ if(ev.lengthComputable) onp(Math.round(ev.loaded*100/ev.total)); };
+  xhr.upload.onprogress=function(ev){ if(ev.lengthComputable) onp(Math.min(100, Math.round(ev.loaded*100/ev.total)), ev.loaded, ev.total, 'up'); };
+  xhr.upload.onload=function(){ onp(100, file.size||0, file.size||0, 'proc'); };
   xhr.onload=function(){
    var r=null; try{ r=JSON.parse(xhr.responseText); }catch(err){}
    if(!r) r={ok:false, error:'服务器返回异常（HTTP '+xhr.status+'）'};

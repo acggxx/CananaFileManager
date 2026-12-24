@@ -79,7 +79,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.24"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.0.25"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
