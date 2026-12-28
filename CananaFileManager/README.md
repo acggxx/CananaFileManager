@@ -1,8 +1,8 @@
-# CananaFileManager（CFM 纯中文独立版 · 1.0.22）
+# CananaFileManager（CFM 纯中文独立版 · 1.0.23）
 
 给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 22 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。本分支 CFM-LOONGOS 以 **迷你龙 Pocket 1（LoongOS / RK3566）Ports 版** 发布，去掉了商店管理与主题管理，封面刮削目的地可下拉自选格式；任何带 `python3` 的 Linux 也都能跑。
 
-本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.22，基于主线 2.6）。
+本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.0.23，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
 - **两个根**：LoongOS 下卡1 `/mnt/sdcard`、卡2 `/userdata`；BananaOS 下 `/data`、`/run/sd2`
@@ -70,10 +70,10 @@
 **迷你龙 Pocket 1（LoongOS）Ports 版（推荐）**
 
 ```sh
-python3 tools/make-ports-package.py 1.0.22
+python3 tools/make-ports-package.py 1.0.23
 ```
 
-输出 `dist/CananaFileManager-1.0.22-LoongOS-ports.zip`，把压缩包内容解压到存储卡的 `roms/ports/` 目录：
+输出 `dist/CananaFileManager-1.0.23-LoongOS-ports.zip`，把压缩包内容解压到存储卡的 `roms/ports/` 目录：
 
 ```
 CananaFileManager.sh            Ports 入口（Wayland；菜单失败自动拉起服务）
@@ -157,6 +157,7 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 - **1.0.16**（CFM 纯中文独立版）— 掌机端防休眠弹窗移到**下屏**（触摸屏；单屏设备仍显示在唯一屏），上屏保持状态显示；下屏右下角「防休眠」状态条变为可点击（关闭时显示「防休眠 关 · 点此设置」），点它即可开启并弹出倒计时选择，已开启时点它调整倒计时或关闭；弹窗支持**按键操作**：方向键（手柄十字键 / 键盘）左右或上下切换倒计时选项并即时生效，**A**（回车 / 空格）确定关闭，**B**（Esc）取消关闭，**Y** 直接关闭防休眠（同时关闭网页端）；弹窗内新增「关闭防休眠」和「确定」按钮，关闭时提示当前为最新倒计时或剩余时间。
 - **1.0.17**（CFM 纯中文独立版）— 主题改为**下载即安装**、不再保留压缩包：在线主题「⬇ 下载 ZIP」按钮改为「⬇ 下载安装」，下载到临时目录校验（大小 + sha256，仍支持多源切换与断点续传）后自动解压覆盖到 `/data/banana/themes`，写入主题设置并立即刷新主菜单，临时 ZIP 随即删除、不保存到掌机；「📥 导入本地主题」同样上传校验后自动解压覆盖并立即应用、不保留 ZIP。本地主题库只读取 `/data/banana/themes` 根目录的主题 JSON 文件（每个 JSON 即一个已安装主题，预览图 / 大小取自已解压文件）；「应用主题」只切换 theme 设置并立即刷新主菜单；「删除」移除该主题的 JSON 及它安装的资源文件（默认主题与正在使用的主题不可删）；「恢复默认」只还原主题设置并立即生效、保留已安装主题文件。旧版主题库里的 ZIP（`data/theme` 与 `/data/banana/themes`）首次启动自动解压安装并删除 ZIP。另：下屏防休眠条只显示开关状态（「防休眠 开/关 · 点此设置」），倒计时只显示在上屏。
 - **1.0.18**（CFM 纯中文独立版）— 网页端「📥 导入本地主题」支持**批量选择**与**多级嵌套压缩包（合集包）**：文件选择框可一次选多个 `.zip` 主题包逐个上传导入；上传的压缩包不是单主题（根目录没有主题 JSON）时，自动递归扫描里面的主题 ZIP（最多 4 层嵌套，兼容「合集套合集」；自动跳过 `__MACOSX` / 隐藏文件，限制数量 200 个、内层解压读取总量、单包 64 MB），把找到的主题暂存在临时目录并在网页弹出「📦 批量选择导入」窗口：列出主题名、类型、所在分类文件夹与大小，已安装的会标注并默认不勾选，支持「全选 / 全不选 / 仅未安装」，点「导入选中」后批量解压覆盖到 `/data/banana/themes` 并登记（不保留 ZIP、不保留内层压缩包），最后勾选的立即应用并刷新主菜单；单个主题 ZIP 仍是上传即自动解压安装并应用；临时暂存目录 30 分钟无操作自动清理，全部导入成功后立即清理。
+- **1.0.23**（CFM-LOONGOS 迷你龙 LoongOS Ports 版）— 「游戏管理」与封面刮削深度适配 LoongOS 原生游戏库：① 新增 `loongos_media.py` 与「🔄 同步封面到 LoongOS」按钮（`POST /api/library/loongos-sync`），一键把精确 `<ROM名>/boxFront.<png|jpg>` 封面、`assets.box_front` 和单数 `file:` 写入 `metadata.pegasus.txt`（自动拆 `files:` 多文件块，原件备份在 `/userdata/CananaFileManager/metadata_backup/`）并联动重启 `loong_input → loong_service → loong_pangu` 让原生扫描入库；② 网页「掌机已有 ROM」直接读取 LoongOS 真实封面路径与 `game_list.image` 显示已有封面；③ 支持 `cover.png`（SaveDeck 风）、`<卷> · <名>` 目录、卷共享封面与子目录相对路径去重；④ `GBA hack` 等未内置目录自动剥后缀识别基础平台并注册进 `system_config.GAME_SCANNER_DIR_MAPS`（不直写 `game_list`）；⑤ 上传封面后先静默同步元数据再弹窗确认是否刷新游戏库，自动刮削完成自动同步；⑥ 联动刷新前自动关闭残留的掌机端 `menu.py` 窗口，避免遮挡桌面与抢占手柄。
 - **1.0.22**（CFM 纯中文独立版）— 「🖼 素材刮削」新增在线刮削与胖头鱼主题显示能力：默认先走掌机自带 `banana-scrape` 封面刮削，刮不到的再走在线素材库 API（API 密钥在卡上配置）兜底；胖头鱼魔改主题（`dsog_*` / `DS Original *`）可显示 `cart` 实体卡带与 `label` 卡带标签图，主题不锁文件夹，任何主题下都可下载/写入 `box`/`cart`/`label`；新增 `media_online.py` 与 `GET /api/media/state`、`POST /api/media/scrape`。
 - **1.0.22**（CFM 纯中文独立版）— 新增「🖼 素材刮削」：页头全页面新增入口，掌机端直接读取卡上素材包 zip，给 roms/<平台> 的 GB/GBC/GBA/NDS ROM 补**封面 / 实体卡带 / 卡带标签**（`roms/<平台>/media/<box|cart|label>/<ROM名>.<png|jpg>`）；随包 `media_index.json.gz`（由素材汇总表 xlsx 生成），T1 精确默认全选、T2/T3 候选人工确认、可切换候选；已有同名图不覆盖、逐文件 fsync + 原子替换、整批 os.sync 落盘。新增 `media.py` 与 `GET /api/media/sources`、`GET /api/media/plan`、`POST /api/media/apply`。
 - **1.0.20**（CFM 纯中文独立版）— 本地主题库读取大幅提速：修复主题 JSON 解析对无注释文件也逐字符扫描去注释（360KB 主题每次约 0.3 秒）的问题，改为标准 `json.loads` 快路径、失败再退回去注释；`/api/themes/local` 每个主题只解析一次 JSON 并复用解析结果，上屏 / 下屏预览共用同一份 manifest 与候选图片清单；并按主题库签名（主题 JSON 列表与 mtime / size、manifest、在线索引缓存）缓存本地主题列表，未变动时直接返回缓存。掌机 25 个主题（约 900MB、7000+ 文件）读取从约 24 秒降到约 1.5 秒（改动后首次），再次打开约 0.02 秒。

@@ -6,8 +6,9 @@ library.py 游戏管理封面匹配）统一通过这里解析目标目录与文
 香蕉引擎的 ``roms/<平台>/media/<槽位>/<ROM名>`` 布局。
 
 支持的格式（刮削页 / 自动刮削弹窗可下拉切换，保存在 STATE_DIR/cfm_media_dest.json）：
-  loongos  天马 / LoongOS（默认） roms/<平台>/media/<游戏名>/boxFront.<png|jpg>
-           优先按平台目录下 metadata.pegasus.txt 的 assets.box_front / game 名定位
+  loongos  天马 / LoongOS（默认） roms/<平台>/media/<ROM完整stem>/boxFront.<png|jpg>
+           与 LoongOS 原生扫描器兜底规则一致；刮削后通过 loongos_media 登记
+           metadata.pegasus.txt（拆分 files: 为单数 file: 并写 assets.box_front）入库
   banana   香蕉引擎格式          roms/<平台>/media/<槽位>/<ROM名>.<png|jpg>
   savedeck SaveDeck 格式         roms/<平台>/media/<游戏名>/cover.<png|jpg>
            优先按 savedeck.toml 里该 ROM 对应的 cover 路径定位
@@ -20,6 +21,11 @@ import os
 import re
 import threading
 
+try:
+    import loongos_media
+except Exception:           # pragma: no cover
+    loongos_media = None
+
 STATE_DIR = os.environ.get("CFM_DIR") or os.path.dirname(os.path.abspath(__file__))
 CONF_PATH = os.environ.get("CFM_MEDIA_DEST_CONF") or os.path.join(STATE_DIR, "cfm_media_dest.json")
 
@@ -27,7 +33,7 @@ DEFAULT_FMT = "loongos"
 DEFAULT_CUSTOM = "covers/{folder}"
 
 FORMATS = [
-    {"id": "loongos", "label": "天马 / LoongOS 格式", "pattern": "roms/<平台>/media/<游戏名>/boxFront.<png|jpg>"},
+    {"id": "loongos", "label": "LoongOS / 天马格式", "pattern": "roms/<平台>/media/<ROM名>/boxFront.<png|jpg>"},
     {"id": "banana", "label": "香蕉引擎格式", "pattern": "roms/<平台>/media/<槽位>/<ROM名>.<png|jpg>"},
     {"id": "savedeck", "label": "SaveDeck 格式", "pattern": "roms/<平台>/media/<游戏名>/cover.<png|jpg>"},
     {"id": "esde", "label": "ES-DE 格式", "pattern": "ES-DE/downloaded_media/<系统>/covers/<ROM名>.<png|jpg>"},
@@ -254,16 +260,11 @@ def _resolve(base, roms_root, folder, sys_id, slot, stem, ext, rom_rel, cfg):
     if fmt == "banana":
         return os.path.join(platform_dir, "media", slot if slot in ("box", "cart", "label") else "box"), stem + ext
     if fmt == "loongos":
-        pinfo, _sinfo = _lookup(platform_dir, rom_rel, stem)
-        if pinfo:
-            bf = _safe_rel(pinfo.get("box_front") or "")
-            if bf and os.path.splitext(bf)[1].lower() in _IMG_EXTS:
-                full = os.path.join(platform_dir, bf)
-                return os.path.dirname(full), os.path.basename(full)
-            game = _safe_seg(pinfo.get("game") or "")
-            gd = game or stem
-            return os.path.join(platform_dir, "media", gd), "boxFront" + ext
-        return os.path.join(platform_dir, "media", stem), "boxFront" + ext
+        # LoongOS 原生规则：按 ROM 完整 stem（保留大小写与 [1] 等版本后缀）写 media/<stem>/boxFront.<ext>；
+        # 不共享 game 名目录，避免多版本 ROM 互相覆盖封面；png/jpg 均可由 assets.box_front 登记入库。
+        sub = "boxFront" if slot == "box" else ("logo" if slot == "label" else "cart")
+        safe_stem = _safe_seg(stem) or stem
+        return os.path.join(platform_dir, "media", safe_stem), sub + ext
     if fmt == "savedeck":
         _pinfo, sinfo = _lookup(platform_dir, rom_rel, stem)
         if sinfo:
@@ -316,6 +317,14 @@ def exists(base, roms_root, folder, sys_id, slot, stem, rom_rel="", include_imgs
             st, ex = os.path.splitext(f)
             if st.lower() == want and ex.lower() in _IMG_EXTS and os.path.isfile(os.path.join(d, f)):
                 return True
+    if cfg.get("fmt") == "loongos" and slot == "box" and loongos_media is not None:
+        try:
+            platform_dir = os.path.join(roms_root, _safe_seg(folder) or sys_id)
+            if loongos_media.find_existing_cover_rel(platform_dir, stem, _safe_seg(folder) or sys_id,
+                                                    rom_rel, include_db=False):
+                return True
+        except Exception:
+            pass
     if cfg.get("fmt") == "banana" and include_imgs and slot == "box":
         platform_dir = os.path.join(roms_root, _safe_seg(folder) or sys_id)
         idir = ""

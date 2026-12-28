@@ -19,6 +19,10 @@ import re
 import urllib.parse
 
 import media_dest
+try:
+    import loongos_media
+except Exception:           # pragma: no cover
+    loongos_media = None
 # ---------- 平台表（与 core/platforms.py 一致；dict 顺序即扩展名兜底优先级） ----------
 BANANA_SYSTEMS = {
     "nds": {"name": "Nintendo DS", "ext": ("nds", "dsi", "cia", "zip", "7z")},
@@ -119,9 +123,21 @@ def split_rom_name(name, exts):
 
 def platforms_payload():
     """注入页面 JS 的平台表（与 core/platforms.py 同源）。"""
+    systems = {sid: {"name": info["name"], "ext": list(info["ext"])}
+               for sid, info in BANANA_SYSTEMS.items()}
+    if loongos_media is not None and loongos_media.is_loongos():
+        try:
+            for fk in loongos_media.scanner_dir_map().keys():
+                info = loongos_media.folder_sys_exts(fk)
+                if info is None:
+                    continue
+                sid, exts, tag = info
+                if sid and sid not in systems:
+                    systems[sid] = {"name": (tag or sid).upper(), "ext": [e.lstrip(".") for e in exts]}
+        except Exception:
+            pass
     return {
-        "systems": {sid: {"name": info["name"], "ext": list(info["ext"])}
-                    for sid, info in BANANA_SYSTEMS.items()},
+        "systems": systems,
         "aliases": dict(SOURCE_ALIASES),
         "unsupported": list(UNSUPPORTED_HINTS),
         "esMediaTypes": list(ES_MEDIA_TYPES),
@@ -178,13 +194,26 @@ def scan_target(root):
         if not os.path.isdir(base):
             continue
         low = name.lower()
-        if low in BANANA_SYSTEMS:
+        lo_info = None
+        if loongos_media is not None and loongos_media.is_loongos():
+            try:
+                lo_info = loongos_media.folder_sys_exts(name)
+            except Exception:
+                lo_info = None
+        if lo_info is not None and lo_info[0]:
+            sid = lo_info[0]
+        elif low in BANANA_SYSTEMS:
             sid = low
         elif low in _ALIAS_LOWER and _ALIAS_LOWER[low] in BANANA_SYSTEMS:
             sid = _ALIAS_LOWER[low]
         else:
             continue
-        exts = {str(e).lower() for e in BANANA_SYSTEMS[sid]["ext"]}
+        if lo_info is not None and lo_info[1]:
+            exts = {str(e).lower().lstrip(".") for e in lo_info[1]}
+        else:
+            exts = {str(e).lower() for e in BANANA_SYSTEMS.get(sid, {}).get("ext", ())}
+        if not exts:
+            continue
         entry = out["systems"].setdefault(
             sid, {"folder": name, "roms": {}, "items": [],
                   "media": {s: [] for s in MEDIA_SLOTS},
@@ -309,6 +338,28 @@ def scan_target(root):
                             break
                 except OSError:
                     pass
+        # LoongOS 原生封面校准：以 game_list.image / media/<stem>/boxFront.* / assets.box_front 实际显示为准；
+        # 修正多版本共享封面误判缺图，以及扁平 Imgs 图片在 LoongOS 下不被原生扫描器当作封面的误判。
+        if loongos_media is not None and loongos_media.is_loongos():
+            try:
+                for it0 in fitems:
+                    st0, rel0 = it0["stem"], it0.get("rel", "")
+                    low0 = st0.lower()
+                    rc0 = loongos_media.find_existing_cover_rel(base, st0, name, rom_rel=rel0, include_db=True)
+                    if rc0:
+                        fn0 = rc0.rsplit("/", 1)[-1]
+                        fmedia["box"][low0] = fn0
+                        fpaths["box"][low0] = rc0
+                        fstems["box"].add(low0)
+                        entry["mediaFiles"]["box"].setdefault(low0, fn0)
+                    else:
+                        p0 = fpaths["box"].get(low0, "")
+                        if p0 and p0.lower().startswith(("imgs/", "images/")) and name.lower() != "ports":
+                            fmedia["box"].pop(low0, None)
+                            fpaths["box"].pop(low0, None)
+                            fstems["box"].discard(low0)
+            except Exception:
+                pass
         entry["folders"].append(name)
         entry["mediaByFolder"][name] = fmedia
         entry["mediaPathByFolder"][name] = fpaths
@@ -323,6 +374,14 @@ def scan_target(root):
         entry["items"].sort(key=lambda it: (0 if it.get("folder") == main else 1,
                                             it.get("folder", ""), it.get("rel", "").lower()))
     return out
+
+
+def api_loongos_sync(base, body):
+    """POST /api/library/loongos-sync：同步卡上平台目录的 metadata.pegasus.txt 并按需安全刷新 LoongOS 界面。"""
+    if loongos_media is None:
+        return {"ok": False, "error": "loongos_media module missing"}
+    restart = bool((body or {}).get("restart"))
+    return loongos_media.sync_card_covers(base, restart=restart)
 
 
 # ---------- 页面文案（静态部分走 token，动态部分走页面里的 L(zh)） ----------
@@ -429,6 +488,7 @@ def render_library(root_key, lang="zh", roots=None):
               .replace("@@BACKHREF@@", "/?root=" + html.escape(root_key))
               .replace("@@DESTCFG@@", json.dumps(media_dest.load(), ensure_ascii=False).replace("</", "<\\/"))
               .replace("@@DESTFMTS@@", json.dumps(media_dest.public_formats(), ensure_ascii=False).replace("</", "<\\/"))
+              .replace("@@ISLOONGOS@@", "true" if (loongos_media is not None and loongos_media.is_loongos()) else "false")
               .replace("@@MEDIAHREF@@", "/media?root=" + urllib.parse.quote(root_key)))
     return out
 
@@ -670,6 +730,7 @@ html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
   <button class="btn" id="mLib" onclick="setMode('local')">[[tab_local]]</button>
   <button class="btn" id="mCard" onclick="setMode('card')">[[tab_card]]</button>
   <span style="flex:1"></span>
+  <button class="btn" id="loongSyncBtn" style="display:none" onclick="syncLoongCovers(true)" title="按 LoongOS 原生规则整理 metadata.pegasus.txt（拆分多文件 files: 并登记封面路径），并安全重启掌机界面刷新游戏库封面">🔄 同步封面到 LoongOS</button>
   <button class="btn pri" id="asBtn" onclick="openAutoScrapeDlg()" title="弹出二次菜单选择平台 / 游戏 / 刮削阶段；顺序：① 卡1/卡2 天马·ES·Imgs 素材匹配 → ② 在线刮削，只补封面，已有图不覆盖">⚡ 自动刮削</button>
  </div>
  <div id="asPanel" style="display:none;margin:-4px 0 10px">
@@ -1095,6 +1156,7 @@ let _toastT=null;
 function toast(msg){const t=$('tst');t.textContent=msg;t.classList.add('on');clearTimeout(_toastT);_toastT=setTimeout(function(){t.classList.remove('on');},4200);}
 
 /* ===== 状态 ===== */
+const IS_LOONGOS=@@ISLOONGOS@@;
 let GAMES=[],CGAMES=[],MEDIA=null,MEDIA_AUTO=false,TARGET=null,SEL={},DIRS={},ROMSTAT={files:0,unknown:0};
 let MODE='local',MODE_TOUCHED=false;
 let VIEW='list',MANUAL_KEY=null,DLG_RES=null;
@@ -1782,6 +1844,26 @@ function openAutoScrapeDlg(){
  }).catch(function(err){toast(L('读取 ROM 列表失败：')+((err&&err.message)||err));});
 }
 function startAutoScrape(){openAutoScrapeDlg();}
+async function syncLoongCovers(restart){
+ if(!IS_LOONGOS){toast(L('当前不是 LoongOS 系统'));return null;}
+ const btn=$('loongSyncBtn');
+ if(btn&&btn.disabled)return null;
+ if(btn){btn.disabled=true;btn.textContent=restart?L('🔄 正在刷新游戏库…'):L('🔄 正在同步…');}
+ if(restart)toast(L('正在同步封面元数据并刷新 LoongOS 游戏库，掌机界面将短暂黑屏重启约 20–30 秒，请勿断电…'));
+ let r=null;
+ try{
+  const resp=await fetch('/api/library/loongos-sync?root='+e(R),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({restart:!!restart})});
+  r=await resp.json();
+ }catch(err){r={ok:false,error:String(err&&err.message||err)};}
+ if(btn){btn.disabled=false;btn.textContent=L('🔄 同步封面到 LoongOS');}
+ if(!r||!r.ok)toast(L('LoongOS 封面同步失败：')+((r&&r.error)||''));
+ else{
+  if(r.refresh&&r.refresh.ok===false&&restart)toast(L('元数据已写入，但界面刷新未完全成功：')+((r.refresh.error)||L('可重启掌机生效')));
+  else toast(r.msg||L('LoongOS 封面同步完成'));
+  try{await refreshTarget(true);}catch(err){}
+ }
+ return r;
+}
 async function refreshTarget(silent){
  try{
   const j=await jget('/api/library/target?root='+e(R));
@@ -2177,7 +2259,7 @@ async function ensureDir(rel){
 function destPathRel(fmt,sys,folder,slot,stem,ext,custom){
  const f=folder||sys;
  if(fmt==='banana')return {dir:'roms/'+f+'/media/'+slot,name:stem+ext};
- if(fmt==='loongos')return {dir:'roms/'+f+'/media/'+stem,name:'boxFront'+ext};
+ if(fmt==='loongos')return {dir:'roms/'+f+'/media/'+stem,name:(slot==='label'?'logo':(slot==='cart'?'cart':'boxFront'))+ext};
  if(fmt==='savedeck')return {dir:'roms/'+f+'/media/'+stem,name:'cover'+ext};
  if(fmt==='esde')return {dir:'ES-DE/downloaded_media/'+sys+'/'+(slot==='label'?'marquees':'covers'),name:stem+ext};
  let t=String(custom||'covers/{folder}').replace(/\{sys\}/g,sys).replace(/\{folder\}/g,f).replace(/\{slot\}/g,slot||'box');
@@ -2187,7 +2269,7 @@ function destPathRel(fmt,sys,folder,slot,stem,ext,custom){
 function coverDirName(g,slot,file,baseFolder){
  const cfg=COVER_DEST||{fmt:'banana',custom:''};
  const fmt=cfg.fmt||'banana';
- const stem=g.artStem||String(g.stem||'').toLowerCase();
+ const stem=(fmt==='loongos'&&g.stem)?String(g.stem):(g.artStem||String(g.stem||'').toLowerCase());
  let ext=(String((file&&file.name)||'').match(/\.[^.]+$/)||[''])[0].toLowerCase();
  if(ext==='.jpeg')ext='.jpg';
  if(ext!=='.png'&&ext!=='.jpg')ext='.png';
@@ -2204,10 +2286,12 @@ function buildActions(games){
  const out=[],seen={};
  function add(a){const k=a.dir+'|'+String(a.name).toLowerCase();if(seen[k])return;seen[k]=1;out.push(a);}
  for(const g of games){
-  const base='roms/'+g.sys;
+  const ts=targetSys(g.sys);
+  const folder=(ts&&ts.folder)||g.folder||g.sys;
+  const base='roms/'+folder;
   if(g.needRom)add({kind:'rom',game:g,file:g.file,size:g.file.size||0,dir:g.dir?(base+'/'+g.dir):base,name:g.file.name});
-  if(g.needBox&&g.art.box){const t=coverDirName(g,'box',g.art.box,g.sys);add({kind:'box',game:g,file:g.art.box,size:g.art.box.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.box.name)});}
-  if(g.needLabel&&g.art.label){const t=coverDirName(g,'label',g.art.label,g.sys);add({kind:'label',game:g,file:g.art.label,size:g.art.label.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.label.name)});}
+  if(g.needBox&&g.art.box){const t=coverDirName(g,'box',g.art.box,folder);add({kind:'box',game:g,file:g.art.box,size:g.art.box.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.box.name)});}
+  if(g.needLabel&&g.art.label){const t=coverDirName(g,'label',g.art.label,folder);add({kind:'label',game:g,file:g.art.label,size:g.art.label.size||0,dir:t.dir,name:t.name,webp:/\.webp$/i.test(g.art.label.name)});}
  }
  return out;
 }
@@ -2448,7 +2532,17 @@ async function runQueue(actions,isRetry){
    setTimeout(function(){$('upbox').classList.remove('on');},2600);
   }
   $('goBtn').disabled=false;
+  const hadBoxCover=(up.actions||[]).some(function(a){return a&&a.kind==='box';});
   try{await refreshTarget(true);}catch(err){}
+  if(hadBoxCover&&IS_LOONGOS&&!up.canceled){
+   const sr=await syncLoongCovers(false);
+   if(sr&&sr.ok&&sr.loongos){
+    const go=await openDialog({title:L('封面已同步到 LoongOS 元数据'),
+     body:'<div style="line-height:1.65">'+esc(L('封面已按 LoongOS 原生规则写入并登记到 metadata.pegasus.txt。要立即刷新掌机游戏列表显示封面吗？（掌机界面会短暂重启约 20–30 秒，CFM 网页服务不受影响）'))+'</div>',
+     buttons:[{label:L('稍后手动刷新'),val:null},{label:L('立即刷新游戏库'),cls:'pri',val:'go'}]});
+    if(go==='go')await syncLoongCovers(true);
+   }
+  }
  }
 }
 async function retryFailed(){
@@ -2632,6 +2726,7 @@ function themeToggle(){
  $('th').textContent=document.documentElement.classList.contains('dark')?L('☀ 浅色'):L('🌙 深色');
  buildStatusFilter();
  syncViewBtns();syncModeBtns();syncCoverSize();initRomDrop();
+ const lsb=$('loongSyncBtn');if(lsb)lsb.style.display=IS_LOONGOS?'':'none';
  renderSummary();renderList();
  refreshTarget(true);
  asPoll(true);

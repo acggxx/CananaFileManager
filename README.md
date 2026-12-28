@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.0.21**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 CFM-LOONGOS 分支 **1.0.23**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -30,6 +30,8 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **界面**：纯中文、深色主题、窄屏卡片布局
 
 ## 游戏管理
+
+> **LoongOS 原生游戏库同步（1.0.23 新增）**：在「游戏管理 → 掌机已有 ROM」配好封面后，点工具栏「🔄 同步封面到 LoongOS」即可把封面精确写到 `roms/<平台>/media/<ROM名>/boxFront.<png|jpg>`、规范化 `metadata.pegasus.txt`（拆分多文件 `files:`、登记 `assets.box_front`）并联动重启 LoongOS 界面三进程，让系统原生列表直接显示封面；`GBA hack` 等目录会自动注册进 `GAME_SCANNER_DIR_MAPS`（可识别 `cover.png`、`<卷> · <名>` 与卷共享封面）。元数据原文件与扫描映射表会自动备份到 `/userdata/CananaFileManager/metadata_backup/`，不改系统目录与内核。
 
 页头「📁 文件管理 / 🎮 游戏管理」两个标签切换。游戏管理在电脑浏览器里完成平台识别、封面匹配与上传，掌机下屏照常显示进度，可暂停 / 继续 / 取消。
 
@@ -122,10 +124,10 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：Ports 包（推荐）**
 
 ```sh
-python3 tools/make-ports-package.py 1.0.22
+python3 tools/make-ports-package.py 1.0.23
 ```
 
-输出 `dist/CananaFileManager-1.0.22-LoongOS-ports.zip`：把压缩包内容解压到存储卡的 `roms/ports/` 目录即可，包含：
+输出 `dist/CananaFileManager-1.0.23-LoongOS-ports.zip`：把压缩包内容解压到存储卡的 `roms/ports/` 目录即可，包含：
 
 ```
 CananaFileManager.sh            Ports 启动入口（Wayland；菜单失败自动拉起服务）
@@ -157,7 +159,7 @@ python3 /mnt/sdcard/roms/ports/cfm_app/CananaFileManager.py   # 前台运行
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.21`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.0.23`
 
 ## 安全
 
@@ -208,6 +210,8 @@ docs/screenshots/           中文界面截图
 ```
 
 ## 更新记录
+
+- **1.0.23**（CFM-LOONGOS 迷你龙 LoongOS Ports 版）— 「游戏管理」与封面刮削全面适配 LoongOS 原生扫描与封面机制：精确 `media/<stem>/boxFront.<ext>`（保留大小写与 `[2]` 等后缀）、`assets.box_front` 与单数 `file:` 元数据写入；多文件 `files:` 块自动拆分（多卷同名 ROM 用 `<卷目录> · <标题>` 唯一命名并按相对路径去重）；支持识别 `cover.png`、`media/<卷> · <名>/`、卷共享封面与 DB `game_list.image`；`GBA hack` 等未内置目录剥后缀识别基础平台并注册进 `GAME_SCANNER_DIR_MAPS`；新增「🔄 同步封面到 LoongOS」与 `/api/library/loongos-sync`、上传封面后询问立即刷新、自动刮削完成自动同步；联动刷新对齐系统 `install.py` 的 `restart_pangu()` 并验证 `lpcomm` inode，刷新前自动清理残留 `menu.py` 窗口。
 
 - **1.0.6**（CFM 纯中文独立版）— 新增「🎨 主题管理」：在线读取 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）的 `index.json`，按配色 / 布局分类、可搜索，显示预览图、作者、版本与大小；一键下载主题 ZIP 到本应用 `data/theme` 主题库（没有会自动新建，校验大小与 sha256，镜像 / 直连自动回退）；支持「📥 导入本地主题」把本地 ZIP 上传到主题库、删除主题包；「应用主题」按网站安装说明把指定 ZIP 直接解压到掌机 `banana/themes/`（`/data/banana/themes/`）覆盖同名文件，并把 `/data/banana/settings.conf` 的 `theme` 写成 `user:<入口名>`；「♻ 恢复默认」删除本页解压过的文件并把主题设置还原为默认（dark）。同时修复防休眠按钮只在文件管理页显示：游戏管理、商店管理、主题管理页头也加上「☕ 防休眠」按钮，与文件管理页共享开关状态与 10 分钟无操作自动关。
 - **1.0.7**（CFM 纯中文独立版）— 主题管理新增「默认主题」保护：默认主题 Banana Dusk 随应用打包（`CananaFileManager/default-theme/`），打开主题管理 / 读取主题库时自动预置到 `data/theme`（缺少会自动补回，下载列表也不会重复下载它）；本地主题库里默认主题带「🔒 默认主题」标记，不再显示「删除」按钮（改为灰掉的「🔒 不可删除」），`/api/themes/delete` 也会拒绝删除默认主题（返回“默认主题不能删除”）；「恢复默认」只撤回解压到 `banana/themes/` 的文件，不会删主题库里的默认主题。自己下载或导入的其他主题照常可以删除。同时修复主题管理页在深色模式下打开会被强制切回浅色的问题（页面初始化误调用了主题切换）。

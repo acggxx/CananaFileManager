@@ -34,6 +34,10 @@ except Exception:         # pragma: no cover
     _online = None
 
 import media_dest        # 封面保存目的地格式（香蕉 / 天马·LoongOS / SaveDeck / ES-DE / 自选目录）
+try:
+    import loongos_media
+except Exception:        # pragma: no cover
+    loongos_media = None
 
 
 # ---------- 防休眠前端脚本（原 themes.py 的 AW_JS，主题管理移除后放到这里给素材页用） ----------
@@ -740,7 +744,18 @@ def apply_items(base, src_rel, body):
         os.sync()
     except Exception:
         pass
-    return {"ok": True, "written": written, "skipped": skipped, "failed": failed, "results": results}
+    extra = {}
+    if written > 0 and loongos_media is not None and loongos_media.is_loongos():
+        # LoongOS 原生格式写入后：登记 metadata.pegasus.txt（拆 files: + assets.box_front），后台安全刷新界面缓存
+        if (media_dest.load().get("fmt") or "") == "loongos":
+            try:
+                sres = loongos_media.sync_card_covers(base, restart=False)
+                import threading as _th
+                _th.Thread(target=loongos_media.refresh_loongos_ui, daemon=True).start()
+                extra["loongos_sync"] = {"metadata": True, "refreshing": True, "detail": sres.get("msg", "")}
+            except Exception as e:
+                extra["loongos_sync"] = {"metadata": False, "error": str(e)[:200]}
+    return {"ok": True, "written": written, "skipped": skipped, "failed": failed, "results": results, **extra}
 
 
 def api(path, q, body=None, base=None):

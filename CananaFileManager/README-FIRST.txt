@@ -1,9 +1,12 @@
-CananaFileManager 1.0.22（CFM · 纯中文版 · CFM-LOONGOS）—— 迷你龙 Pocket 1 / LoongOS Ports 版
+CananaFileManager 1.0.23（CFM · 纯中文版 · CFM-LOONGOS）—— 迷你龙 Pocket 1 / LoongOS Ports 版
 ================================================================================
 
 这个压缩包是给迷你龙 Pocket 1（MiniLoong / LoongOS，RK3566）用的 Ports 版。
 本分支（CFM-LOONGOS）去掉了「商店管理」「主题管理」，并把封面刮削的保存目的地
 改成可下拉自选的多种格式（默认天马 / LoongOS 格式）。
+1.0.23 起「游戏管理」适配 LoongOS 原生封面与 metadata.pegasus.txt：可一键把已匹配封面
+同步进 LoongOS 原生游戏库并自动刷新桌面列表，支持 cover.png、卷共享封面、<卷 · 名>
+目录、多文件 files: 块拆分，以及 GBA hack 等未内置目录自动注册进 GAME_SCANNER_DIR_MAPS。
 
 安装
 ----

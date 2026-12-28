@@ -1,4 +1,7 @@
-CananaFileManager（CFM-LOONGOS）迷你龙 Pocket 1 / LoongOS Ports 版
+CananaFileManager（CFM-LOONGOS）迷你龙 Pocket 1 / LoongOS Ports 版 v1.0.23
+
+1.0.23 更新：游戏管理适配 LoongOS 原生封面与 metadata.pegasus.txt，新增「同步封面到
+LoongOS」一键入库刷新、cover.png/卷共享封面识别与 GBA hack 目录自动注册。
 
 安装步骤
 1. 解压本 ZIP，将里面的 CananaFileManager.sh、cfm_app 和 media 目录放到存储卡的

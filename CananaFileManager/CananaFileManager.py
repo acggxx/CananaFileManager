@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.22）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.0.23）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -4280,7 +4280,7 @@ def _awake_status():
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
-    server_version = "CananaFileManager/1.0.22"
+    server_version = "CananaFileManager/1.0.23"
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
     timeout = 120
 
@@ -4534,6 +4534,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 body.setdefault("roots", [p for _k, _lz, _le, p in ROOTS if os.path.isdir(p)])
             try:
                 res = _mediapage.api(u.path, q, body, base)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json(res)
+
+        if u.path == "/api/library/loongos-sync":
+            if _libpage is None:
+                return self._json({"ok": False, "error": "library module missing"}, 404)
+            base = root_path(root_key)
+            if base is None:
+                return self._json({"ok": False, "error": "这张卡没有插入或目录不存在"}, 404)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            body = {}
+            if 0 < n <= 65536:
+                try:
+                    body = json.loads(self.rfile.read(n).decode("utf-8"))
+                except Exception:
+                    body = {}
+            try:
+                res = _libpage.api_loongos_sync(base, body)
             except Exception as e:
                 return self._json({"ok": False, "error": str(e)}, 500)
             return self._json(res)

@@ -30,6 +30,10 @@ import urllib.parse
 import urllib.request
 
 import media_dest
+try:
+    import loongos_media
+except Exception:           # pragma: no cover
+    loongos_media = None
 
 SYSTEM_IDS = ["gb", "gbc", "gba", "nds"]
 SLOT_IDS = ["box", "cart", "label"]
@@ -637,9 +641,29 @@ _LOCAL_SKIP = {
 }
 
 
-def _sys_of_folder(name):
-    """把卡上的系统目录名（gba / GBA hack / NDS / GBC官方 …）归到 gb/gbc/gba/nds。"""
+def _folder_sys_and_exts(name):
+    """返回 (sys_id, exts_tuple)。LoongOS 下优先按原生 GAME_SCANNER_DIR_MAPS 识别全部支持平台。"""
     low = str(name or "").strip().lower()
+    if loongos_media is not None and loongos_media.is_loongos():
+        try:
+            info = loongos_media.folder_sys_exts(name)
+            if info is not None:
+                return info[0], info[1]
+        except Exception:
+            pass
+    return _sys_of_folder(name), _ROM_EXTS4.get(_sys_of_folder(name), ())
+
+
+def _sys_of_folder(name):
+    """把卡上的系统目录名归到系统 id（LoongOS 下支持 GAME_SCANNER_DIR_MAPS 全平台）。"""
+    low = str(name or "").strip().lower()
+    if loongos_media is not None and loongos_media.is_loongos():
+        try:
+            info = loongos_media.folder_sys_exts(name)
+            if info is not None:
+                return info[0]
+        except Exception:
+            pass
     if low in _ROM_EXTS4:
         return low
     try:
@@ -676,10 +700,9 @@ def scan_rom_folders(base):
         d = os.path.join(roms_root, name)
         if not os.path.isdir(d):
             continue
-        sid = _sys_of_folder(name)
-        if not sid:
+        sid, exts = _folder_sys_and_exts(name)
+        if not sid or not exts:
             continue
-        exts = _ROM_EXTS4[sid]
         roms, seen = [], set()
         try:
             for cur, dirs, files in os.walk(d):
@@ -693,17 +716,19 @@ def scan_rom_folders(base):
                     for ext in exts:
                         if low.endswith(ext) and len(low) > len(ext):
                             stem = f[:-len(ext)]
-                            key = stem.lower()
+                            fp = os.path.join(cur, f)
+                            rel_p = os.path.relpath(fp, d).replace(os.sep, "/")
+                            # 同一目录下同 stem 不同后缀去重；不同子目录的同名 ROM 各自保留（如 GBA hack 各卷）
+                            key = (os.path.dirname(rel_p).lower(), stem.lower())
                             if key in seen:
                                 break
                             seen.add(key)
-                            fp = os.path.join(cur, f)
                             try:
                                 size = os.path.getsize(fp)
                             except OSError:
                                 size = 0
                             roms.append({"stem": stem, "name": f,
-                                         "rel": os.path.relpath(fp, d).replace(os.sep, "/"),
+                                         "rel": rel_p,
                                          "size": size})
                             break
         except OSError:
@@ -960,6 +985,22 @@ def _collect_local_sources(source_roots, media_mod):
                         for k in _norm_keys(stem, media_mod):
                             em.setdefault(k, {})[slot] = fp
                         stats["engine"] += 1
+                # LoongOS / 天马 per-game 目录：roms/<平台>/media/<游戏>/boxFront.* 也纳入本地素材源
+                mdir0 = os.path.join(fd, "media")
+                for gdir_name in _listdir_safe(mdir0):
+                    if gdir_name.lower() in ("box", "cart", "label"):
+                        continue
+                    gd0 = os.path.join(mdir0, gdir_name)
+                    if not os.path.isdir(gd0):
+                        continue
+                    files0 = [x for x in _listdir_safe(gd0) if os.path.splitext(x)[1].lower() in _IMG_READ]
+                    cand0 = sorted([n for n in files0 if n.lower().startswith("boxfront.")], key=lambda x: x.lower()) or \
+                        sorted([n for n in files0 if n.lower().startswith("cover.")], key=lambda x: x.lower())
+                    for n in cand0[:1]:
+                        fp0 = os.path.join(gd0, n)
+                        for k in _norm_keys(gdir_name, media_mod):
+                            em.setdefault(k, {}).setdefault("box", fp0)
+                        stats["engine"] += 1
         es_dirs, legacy_dirs = find_card_media_dirs(root)
         # 2) 天马 legacy
         for md in legacy_dirs:
@@ -1128,6 +1169,7 @@ def _run_online_stage(base, opts, res, media_mod):
         return
     folders = _filter_folders(scan_rom_folders(base), opts.get("systems"), opts.get("games"))
     need = []
+    skipped_sys_roms = 0
     for fd in folders:
         sysn = fd["sys"]
         fdir0 = fd["dir"]
@@ -1135,9 +1177,15 @@ def _run_online_stage(base, opts, res, media_mod):
         rr0 = os.path.dirname(fdir0)
         # 按当前封面保存格式判断是否已有封面（香蕉格式含 Imgs）
         for rom in fd["roms"]:
+            if sysn not in SYSTEM_IDS:
+                skipped_sys_roms += 1
+                continue
             miss = [s for s in allowed if not media_dest.exists(base, rr0, folder0, sysn, s, rom["stem"], rom.get("rel", ""), include_imgs=True)]
             if miss:
                 need.append((sysn, rom, miss, fdir0, folder0))
+    if skipped_sys_roms:
+        _log("服务器匹配仅支持 %s 平台，另有 %d 个其它平台 ROM 跳过在线匹配（本地素材匹配仍可覆盖）" % (
+            "/".join(x.upper() for x in SYSTEM_IDS), skipped_sys_roms))
     stats = {"checked": 0, "matched": 0, "box": 0, "cart": 0, "missing": 0,
              "failed": 0, "label_note": "卡带标签/实体卡带只走服务器 API；接口只有 cover/cart，label 不自动填充"}
     if not need:
@@ -1287,7 +1335,8 @@ def list_games(base):
         "device": {"available": bool(_scrape_tool()), "source": th.get("boxart_source")},
         "dest": media_dest.load(),
         "formats": media_dest.public_formats(),
-        "systems": [systems[s] for s in SYSTEM_IDS if s in systems],
+        "systems": [systems[s] for s in SYSTEM_IDS if s in systems] + [
+            systems[s] for s in sorted(systems) if s not in SYSTEM_IDS],
         "games": games,
         "total": len(games),
     }
@@ -1316,6 +1365,15 @@ def _job_run(base, opts, media_mod):
             _run_device_stage(base, res, opts)
         if "online" in stages and not _STOP.is_set():
             _run_online_stage(base, opts, res, media_mod)
+        if not _STOP.is_set() and loongos_media is not None and loongos_media.is_loongos():
+            written_box = int((res.get("local") or {}).get("box", 0)) + int((res.get("online") or {}).get("box", 0))
+            if written_box > 0:
+                try:
+                    sres = loongos_media.sync_card_covers(base, restart=True, log=_log)
+                    res["loongos_sync"] = sres
+                except Exception as e:
+                    _log("LoongOS 封面入库/刷新失败（文件已落盘，可点「同步封面到 LoongOS」重试）：%s" % e)
+                    res["loongos_sync"] = {"ok": False, "error": str(e)[:200]}
         if _STOP.is_set():
             _set(phase="stopped", phaseText="已手动停止", msg="", result=res)
             _log("自动刮削已手动停止")
@@ -1360,9 +1418,10 @@ def start_scrape(base, body, media_mod):
         slots = list(SLOT_IDS)
     if not slots:
         return {"ok": False, "error": "至少选择一个刮削类型（封面 / 实体卡带 / 卡带标签）"}
+    valid_sys_ids = set(SYSTEM_IDS) | {fd["sys"] for fd in scan_rom_folders(base)}
     systems = []
     if isinstance(body.get("systems"), (list, tuple)):
-        systems = [str(s) for s in body["systems"] if str(s) in SYSTEM_IDS]
+        systems = [str(s) for s in body["systems"] if str(s) in valid_sys_ids]
     games = []
     if isinstance(body.get("games"), (list, tuple)):
         games = [str(k) for k in body["games"] if isinstance(k, str) and 0 < len(k) < 600][:20000]
