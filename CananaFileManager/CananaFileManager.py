@@ -91,7 +91,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.1.0"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.1.1"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -225,14 +225,14 @@ class TransferCanceled(Exception):
 
 def _xfer_clean(s, now):
     pts = s.get("samples") or []
-    cut = now - 3.2
+    cut = now - 8.5   # 与 _xfer_speed 及网页浮窗 8 秒窗口一致（留 0.5s 余量防边界丢样本）
     while len(pts) > 2 and pts[0][0] < cut:
         pts.pop(0)
     s["samples"] = pts
 
 
 def _xfer_track(s, have, now=None):
-    """更新会话进度：have 变多就记一个采样点（3 秒窗口算平均速度）。"""
+    """更新会话进度：have 变多就记一个采样点（8 秒窗口算平均速度）。"""
     now = time.time() if now is None else now
     have = max(0, int(have))
     if have < s.get("have", 0):
@@ -772,10 +772,13 @@ def _part_size(path):
         return 0
 
 
-# 自适应上传控速：按物理设备号分卡学习持续净写速（令牌桶匀速 + 写盘卡顿/Dirty水位反馈）
-UP_PACE_INIT_BPS = 26 * 1024 * 1024     # 甜点位桶目标 26 MB/s（配合 8MB 分片，网页落盘均速 ~23-24MB/s）
-UP_PACE_MIN_BPS = 12 * 1024 * 1024      # 极端过载时的最低限速 12 MB/s
-UP_PACE_MAX_BPS = 26 * 1024 * 1024      # 固定甜点位上限，绝不因单次 GC 临时降速而砍低记忆上限
+# 自适应上传控速：按物理设备号分卡自动学习甜点位（令牌桶匀速 + Dirty 水位反馈 + 甜点位自学习）
+# 每张卡独立记忆 cap（长期甜点位上限）：连续干净自动向上探测（好卡不被 26 封顶），
+# 仅在 30s 内多次持续受压时才温和下调 cap（地板 16MB/s），避免单次 GC 尖峰导致棘轮锁死。
+UP_PACE_INIT_BPS = 26 * 1024 * 1024      # 首次见到新卡的起始甜点位 26 MiB/s
+UP_PACE_MIN_BPS = 14 * 1024 * 1024       # 瞬时 rate 极端过载时的绝对硬底 14 MiB/s
+UP_PACE_CAP_FLOOR_BPS = 16 * 1024 * 1024 # 学习上限 cap 的最低地板 16 MiB/s（绝不锁到十几以下）
+UP_PACE_MAX_BPS = 64 * 1024 * 1024       # 自动上探的最高探测天花板 64 MiB/s
 _UP_ADAPT = {}
 _UP_ADAPT_LOCK = threading.Lock()
 _UP_ADAPT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "adaptive_pace.json")
@@ -797,7 +800,6 @@ def _up_adapt_log(msg):
         pass
 
 
-
 def _up_adapt_load_saved():
     try:
         if os.path.isfile(_UP_ADAPT_FILE):
@@ -810,16 +812,29 @@ def _up_adapt_load_saved():
     return {}
 
 
-def _up_adapt_save_locked(now):
-    if now - _UP_ADAPT_SAVED["t"] < 10.0:
+def _up_adapt_saved_cap_mb(dev):
+    """读取该物理设备上次学到的甜点位上限（兼容旧的纯数值格式）。"""
+    try:
+        v = _up_adapt_load_saved().get(dev)
+        if isinstance(v, dict):
+            v = v.get("cap")
+        if isinstance(v, (int, float)) and v > 0:
+            mb = float(v)
+            return max(16.0, min(64.0, mb))
+    except Exception:
+        pass
+    return None
+
+
+def _up_adapt_save_locked(now, force=False):
+    if not force and now - _UP_ADAPT_SAVED["t"] < 10.0:
         return
     _UP_ADAPT_SAVED["t"] = now
     try:
         import json as _json
         data = {}
         for k, a in _UP_ADAPT.items():
-            # 优先持久化「最近一段连续平顺期证明过的稳态速度」，避免被退出前偶发卡顿尖峰拉低
-            data[k] = round(UP_PACE_MAX_BPS / 1048576.0, 1)
+            data[k] = {"cap": round(a["cap"] / 1048576.0, 1)}
         tmp = _UP_ADAPT_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as _f:
             _json.dump(data, _f)
@@ -848,47 +863,67 @@ def _up_dev_key(path):
 
 
 def _up_adapt_pace(part, n, w_dt):
-    """锚定甜点位自适应：上限固定 26MB/s 桶速（不随临时 GC 下调记忆），脏页高时短暂收油、脏页一消快速回血。
-    配合 8MB 前端分片降低块间 RTT 损耗，避免把临时 GC 误判为卡的永久体质导致越传越慢。"""
+    """分卡甜点位自学习令牌桶控速：rate 随脏页瞬时收油/快速回血，cap 按卡体质长期自学习。"""
     MB = 1048576.0
     dev = _up_dev_key(part)
     now = time.monotonic()
     sleep_s = 0.0
+    force_save = False
     with _UP_ADAPT_LOCK:
         a = _UP_ADAPT.get(dev)
         if a is None:
-            r0 = UP_PACE_INIT_BPS
-            a = {"rate": r0, "tokens": r0 * 0.35, "last_t": now,
-                 "last_decide": now, "over_cnt": 0}
+            saved_mb = _up_adapt_saved_cap_mb(dev)
+            cap0 = (saved_mb * MB) if saved_mb else UP_PACE_INIT_BPS
+            a = {"rate": cap0, "cap": cap0, "tokens": cap0 * 0.25, "last_t": now,
+                 "last_decide": now, "over_cnt": 0, "cuts": [], "clean_since": None,
+                 "last_cap_t": now}
             _UP_ADAPT[dev] = a
-            _up_adapt_log("init dev=%s start=%.1fMB/s (anchor cap 26)" % (dev, a["rate"] / MB))
+            _up_adapt_log("init dev=%s start=%.1f cap=%.1f (auto sweet-spot)" % (dev, a["rate"] / MB, a["cap"] / MB))
         if now - a["last_decide"] >= 1.0:
             rate_old = a["rate"]
             dirty_mb = _read_dirty_mb()
-            cut = False
-            # 1) 脏页刹车只调当前 rate，绝不修改长期上限
+            # 1) 全区间比例调速（无死区）：脏页越高收油越强，干净时回血到 cap
             if dirty_mb > 115.0:
-                a["rate"] = max(UP_PACE_MIN_BPS, a["rate"] * 0.82)
-                a["over_cnt"] = 0
-                cut = True
-            elif dirty_mb > 80.0:
-                a["over_cnt"] = a.get("over_cnt", 0) + 1
-                if a["over_cnt"] >= 2:
-                    a["rate"] = max(16 * MB, a["rate"] * 0.90)
-                    a["over_cnt"] = 0
-                    cut = True
-            else:
-                a["over_cnt"] = 0
+                a["rate"] = max(UP_PACE_MIN_BPS, a["rate"] * 0.80)
+            elif dirty_mb > 95.0:
+                a["rate"] = max(UP_PACE_MIN_BPS, a["rate"] * 0.94)
+            elif dirty_mb > 62.0:
+                a["rate"] = max(UP_PACE_CAP_FLOOR_BPS, a["rate"] * 0.985)
+            elif dirty_mb < 42.0:
+                if a["rate"] < a["cap"]:
+                    a["rate"] = min(a["cap"], a["rate"] + 2.5 * MB)
 
-            # 2) 快速回血：脏页低于 42MB 每秒 +4MB/s，2~3 秒拉回甜点位上限
-            if not cut and dirty_mb < 42.0 and a["rate"] < UP_PACE_MAX_BPS:
-                a["rate"] = min(UP_PACE_MAX_BPS, a["rate"] + 4.0 * MB)
+            # 2) 维护最近 12s 窗口的 (时间, rate, dirty) 样本
+            a.setdefault("win", []).append((now, a["rate"] / MB, dirty_mb))
+            a["win"] = [w for w in a["win"] if now - w[0] <= 12.5]
 
-            if abs(a["rate"] - rate_old) > 0.01 * MB:
-                _up_adapt_log("dev=%s rate=%.1fMB/s (%s) dirty=%.0fMB"
-                              % (dev, a["rate"] / MB, "down" if cut else ("up" if a["rate"] > rate_old else "hold"), dirty_mb))
+            # 3) 每 12s 根据窗口平均脏页水位学习甜点位上限 cap（目标水位带 35~55MB）
+            win_span = (now - a["win"][0][0]) if a.get("win") else 0.0
+            if win_span >= 10.0 and now - a["last_cap_t"] >= 12.0:
+                avg_dirty = sum(w[2] for w in a["win"]) / len(a["win"])
+                avg_rate = sum(w[1] for w in a["win"]) / len(a["win"])
+                high_secs = sum(1 for w in a["win"] if w[2] > 80.0)
+                old_cap = a["cap"]
+                if avg_dirty < 32.0 and high_secs == 0 and a["cap"] < UP_PACE_MAX_BPS:
+                    # 窗口持续低脏页且无高水位 -> 有富余，向上探测甜点位
+                    a["cap"] = min(UP_PACE_MAX_BPS, a["cap"] + 2.0 * MB)
+                    a["rate"] = min(a["cap"], max(a["rate"], a["cap"] - 1.0 * MB))
+                elif avg_dirty > 55.0 or (avg_dirty > 45.0 and high_secs >= 5):
+                    # 窗口脏页持续偏高 -> cap 高于卡体质，温和下调到略超窗口均速
+                    a["cap"] = max(UP_PACE_CAP_FLOOR_BPS, min(a["cap"] - 1.2 * MB, max(avg_rate * 1.06, a["rate"] * 1.03)))
+                if abs(a["cap"] - old_cap) > 0.01 * MB:
+                    a["last_cap_t"] = now
+                    a["win"] = []
+                    force_save = True
+                    _up_adapt_log("cap-learn dev=%s cap=%.1f->%.1fMB/s avg_dirty=%.0fMB high_secs=%d" %
+                                  (dev, old_cap / MB, a["cap"] / MB, avg_dirty, high_secs))
+                    if a["rate"] > a["cap"]:
+                        a["rate"] = a["cap"]
+
+            if abs(a["rate"] - rate_old) > 0.05 * MB:
+                _up_adapt_log("dev=%s rate=%.1f cap=%.1f dirty=%.0fMB" % (dev, a["rate"] / MB, a["cap"] / MB, dirty_mb))
             a["last_decide"] = now
-            _up_adapt_save_locked(now)
+            _up_adapt_save_locked(now, force=force_save)
 
         dt = now - a["last_t"]
         if dt > 5.0:
