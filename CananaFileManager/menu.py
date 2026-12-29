@@ -28,6 +28,7 @@ import warnings
 import traceback
 import struct
 import subprocess
+import threading
 import urllib.request
 
 try:
@@ -79,7 +80,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.0.26"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.1.0"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 
 def log(m):
@@ -435,6 +436,30 @@ def battery_info(base=None):
     return {"ok": False}
 
 
+def usb_net_status():
+    """读取自包含 USB 有线网卡（RNDIS）状态：纯 sysfs/configfs 读取，零子进程开销。"""
+    st = {"enabled": False, "net_up": False, "carrier": False,
+          "ifname": "usb0", "ip": "10.7.0.1"}
+    try:
+        g = "/sys/kernel/config/usb_gadget/banana_cfm_rndis"
+        udc = ""
+        if os.path.isfile(g + "/UDC"):
+            with open(g + "/UDC", encoding="utf-8") as f:
+                udc = f.read().strip()
+        st["enabled"] = bool(udc)
+        if os.path.isfile(g + "/functions/rndis.usb0/ifname"):
+            with open(g + "/functions/rndis.usb0/ifname", encoding="utf-8") as f:
+                st["ifname"] = f.read().strip() or "usb0"
+        ifn = st["ifname"]
+        with open("/sys/class/net/%s/operstate" % ifn, encoding="utf-8") as f:
+            st["net_up"] = f.read().strip() == "up"
+        with open("/sys/class/net/%s/carrier" % ifn, encoding="utf-8") as f:
+            st["carrier"] = f.read().strip() == "1"
+    except Exception:
+        pass
+    return st
+
+
 def control(start):
     subprocess.run(["sh", D + ("/start.sh" if start else "/stop.sh")],
                    capture_output=True, timeout=20)
@@ -511,6 +536,7 @@ def date_text(tm):
 BTN_A = 1
 BTN_B = 0
 BTN_Y = 3
+BTN_X = 2
 
 
 def _joy_evdev_path():
@@ -654,6 +680,9 @@ def main():
     addrs_ts = 0.0
     batt = {"ok": False}
     batt_ts = 0.0
+    usb_st = usb_net_status()
+    usb_busy = False
+    usb_switch_result = None
 
     def set_toast(txt, secs=3.5):
         nonlocal toast_text, toast_until
@@ -1058,20 +1087,28 @@ def main():
             box(412, 102, 184, 50, (40, 44, 62), P["EDGE"], 2)
             text(fsmall, "防休眠 关", 504, 118, P["DIM"], center=True)
 
-        # 地址 + 二维码
-        box(44, 160, 552, 176, P["PANEL"], P["EDGE"], 1)
-        text(fsmall, "电脑或手机浏览器打开（右侧可扫码）：",
-             64, 168, P["GRAY"])
-        ay = 190
-        if addrs:
-            has_https = https_on()
-            for ip in addrs[:2]:
-                text(fmed, "http://%s:%d/" % (ip, HTTP_PORT), 66, ay, P["GREEN2"])
-                ay += 26
-                if has_https:
-                    text(fsmall, "https://%s:%d/" % (ip, HTTPS_PORT), 66, ay, (250, 245, 200))
-                    ay += 24
-            qm = _qr_matrix("http://%s:%d/" % (addrs[0], HTTP_PORT))
+        # 地址 + 二维码（无线 + 有线双轨同时展示；二维码始终用 Wi-Fi IP 方便手机扫码）
+        box(44, 160, 552, 176, P["PANEL"], P["TEAL"] if usb_st.get("enabled") else P["EDGE"], 1)
+        text(fsmall, fit(fsmall, "无线 / 有线双轨均可传（扫码走 Wi-Fi）", 372), 64, 166, P["GRAY"])
+        wifi_ips = [a for a in addrs if not a.startswith("10.7.0.") and not a.startswith("169.254.")]
+        has_https = https_on()
+        if wifi_ips:
+            text(fmed, fit(fmed, "无线 http://%s:%d/" % (wifi_ips[0], HTTP_PORT), 376), 66, 190, P["GREEN2"])
+            if has_https:
+                text(fsmall, fit(fsmall, "https://%s:%d/" % (wifi_ips[0], HTTPS_PORT), 376), 66, 218, (250, 245, 200))
+        else:
+            text(fmed, "Wi-Fi 无线未连接", 66, 190, P["RED"])
+        # USB 有线轨行（固定 y=246）
+        if usb_busy:
+            text(fmed, fit(fmed, "USB 有线切换中，请稍候…", 376), 66, 246, P["GOLD"])
+        elif usb_st.get("enabled"):
+            text(fmed, fit(fmed, "有线 http://%s:%d/" % (usb_st.get("ip", "10.7.0.1"), HTTP_PORT), 376), 66, 246, P["TEAL"])
+        else:
+            text(fsmall, fit(fsmall, "USB 有线未开（按 X 或点下屏开启）", 376), 66, 248, P["GRAY"])
+        # 二维码：Wi-Fi 优先
+        qr_ip = wifi_ips[0] if wifi_ips else (addrs[0] if addrs else "")
+        if qr_ip:
+            qm = _qr_matrix("http://%s:%d/" % (qr_ip, HTTP_PORT))
             qsz = len(qm)
             cell = 5
             qx, qy = 454, 178
@@ -1080,11 +1117,13 @@ def main():
                 for cc in range(qsz):
                     if qm[rr][cc]:
                         rect(qx + cc * cell, qy + rr * cell, cell, cell, P["INK"])
-            text(fsmall, "手机扫码直达",
+            text(fsmall, "手机扫码·Wi-Fi" if wifi_ips else "扫码连接",
                  qx + (qsz * cell) // 2, qy + qsz * cell + 8, P["DIM"], center=True)
+        # 有线端口 / SSH 直连提示（放二维码下方右下角空白）
+        if usb_st.get("enabled"):
+            text(fsmall, fit(fsmall, "SSH 直连：ssh root@10.7.0.1（22端口）", 372), 66, 292, P["TEAL"])
         else:
-            text(fmed, "未检测到局域网连接", 68, 206, P["RED"])
-
+            text(fsmall, fit(fsmall, "开启 USB 自动附带 SSH · 免电脑端程序", 372), 66, 292, P["DIM"])
         # 提示行：有传输时显示进度摘要（单屏掌机也能看到）
         _vm, _vh = hud_view(now)
         hd = _vh if _vm == "xfer" else None
@@ -1097,10 +1136,12 @@ def main():
             else:
                 hint = "传输：%s %d%% · 下屏触摸可控制" % (
                     nm, int(round(float(hd.get("tpct", hd.get("pct", 0))))))
-        elif dual:
-            hint = "下屏 HUD：空闲显示时钟，传输时显示实时进度"
+        elif usb_busy:
+            hint = "USB 有线正在切换中…"
+        elif usb_st.get("enabled"):
+            hint = "无线+有线双轨并行中 · 按 X 或点下屏按钮关 USB"
         else:
-            hint = "无需账号密码 · 传大文件按 Y 开启防休眠"
+            hint = "Wi-Fi 无线已就绪 · 按 X 或点下屏按钮开启 USB 高速轨"
         text(fsmall, fit(fsmall, hint, 524), 64, 338, P["DIM"])
 
         # toast（双屏时只在下方触摸屏显示，上屏不重复；单屏仍显示在这里）
@@ -1121,13 +1162,22 @@ def main():
     # ---- 下屏 HUD：空闲时钟 / 实时传输 / 传输完成 ----
     def _clock_card(rect, box, text, fit, tw, now):
         P = PAL
-        box(44, 104, 552, 240, P["PANEL"], P["EDGE"], 2)
-        text(fsmall, "待机 · 等待传输", 320, 118, P["GRAY"], center=True)
+        box(44, 104, 552, 240, P["PANEL"], P["TEAL"] if usb_st.get("enabled") else P["EDGE"], 2)
+        text(fsmall, "待机 · 无线 / USB 有线双轨均可传输", 320, 116, P["GRAY"], center=True)
         tm = time.localtime(now)
-        text(fclock, time.strftime("%H:%M:%S", tm), 320, 150, P["GOLD"], center=True)
-        text(fmed, date_text(tm), 320, 236, P["BODY"], center=True)
-        text(fsmall, fit(fsmall, "手机 / 电脑浏览器上传时，这里实时显示进度", 480),
-             320, 290, P["DIM"], center=True)
+        text(fclock, time.strftime("%H:%M:%S", tm), 320, 144, P["GOLD"], center=True)
+        text(fmed, date_text(tm), 320, 226, P["BODY"], center=True)
+        # USB 有线开关大按钮（下屏触屏直接点这里，或按手柄 X 键）
+        if usb_busy:
+            bfill, bedge, bcol, blbl = P["GOLD_D"], P["GOLD"], P["GOLD"], "USB 有线切换中，请稍候…"
+        elif usb_st.get("enabled"):
+            bfill, bedge, bcol = P["TEAL_D"], P["TEAL"], P["GREEN"]
+            blbl = "USB 有线：已开启 · 点此关闭 (X)"
+        else:
+            bfill, bedge, bcol = P["PANEL2"], P["BLUE"], P["BODY"]
+            blbl = "USB 有线：未开启 · 点此开启 (X)"
+        box(64, 278, 512, 56, bfill, bedge, 2)
+        text(fmed, fit(fmed, blbl, 480), 320, 290, bcol, center=True)
 
     def _done_card(rect, box, text, fit, tw, done):
         P = PAL
@@ -1285,6 +1335,38 @@ def main():
                     awake_off("service")
         log("toggle: running %s -> %s" % (on, now_on))
 
+    def toggle_usb(force_on=None):
+        """开关 USB 有线连接（RNDIS 网卡）：后台线程执行脚本，不卡死 UI。"""
+        nonlocal usb_busy, usb_switch_result
+        if usb_busy:
+            set_toast("USB 有线正在切换中，请稍候…", 2.5)
+            return
+        target = (not bool(usb_st.get("enabled"))) if force_on is None else bool(force_on)
+        usb_busy = True
+        usb_switch_result = None
+        set_toast("正在" + ("开启" if target else "关闭") + " USB 有线连接…", 15.0)
+        draw_all()
+
+        def _work():
+            nonlocal usb_busy, usb_switch_result
+            ok = False
+            try:
+                subprocess.run(["sh", D + "/usb_net/usb_net.sh", "start" if target else "stop"],
+                               capture_output=True, timeout=35)
+                for _ in range(10):
+                    s = usb_net_status()
+                    if bool(s.get("enabled")) == target:
+                        ok = True
+                        break
+                    time.sleep(0.4)
+            except Exception:
+                log("toggle_usb exception:\n" + traceback.format_exc())
+            finally:
+                usb_switch_result = (target, ok)
+                usb_busy = False
+
+        threading.Thread(target=_work, daemon=True).start()
+
     def handle_tap(wid, lx, ly, now):
         """触摸/鼠标点击：按窗口和逻辑坐标（640×480）分发。"""
         nonlocal modal, awake_sel, cancel_arm_until, done
@@ -1320,6 +1402,9 @@ def main():
                     awake_toggle()
                 return
             vm, vh = hud_view(now)
+            if vm == "idle" and 64 <= lx <= 576 and 276 <= ly <= 336:
+                toggle_usb()
+                return
             hs = vh.get("state", "idle") if vm == "xfer" else "idle"
             if vm == "xfer" and hs in ("run", "paused") and 282 <= ly <= 340:
                 if 44 <= lx <= 312:
@@ -1352,6 +1437,8 @@ def main():
             toggle_service()
         elif action == "Y":
             awake_toggle()
+        elif action == "X":
+            toggle_usb()
         elif action == "B":
             done = True
 
@@ -1413,6 +1500,8 @@ def main():
                         dismiss_or_act_key("A", now)
                     elif b == BTN_Y:
                         dismiss_or_act_key("Y", now)
+                    elif b == BTN_X:
+                        dismiss_or_act_key("X", now)
                     elif b == BTN_B:
                         dismiss_or_act_key("B", now)
                     else:
@@ -1445,6 +1534,8 @@ def main():
                         dismiss_or_act_key("A", now)
                     elif k == sdl2.SDLK_y:
                         dismiss_or_act_key("Y", now)
+                    elif k == sdl2.SDLK_x:
+                        dismiss_or_act_key("X", now)
                     elif k == sdl2.SDLK_ESCAPE:
                         dismiss_or_act_key("B", now)
                     else:
@@ -1484,6 +1575,18 @@ def main():
             # 每 0.35 秒：查服务、拉 HUD、维护防休眠倒计时、刷新地址
             if now - last_poll >= 0.25:
                 last_poll = now
+                usb_st = usb_net_status()
+                if usb_switch_result is not None:
+                    _tgt, _ok = usb_switch_result
+                    usb_switch_result = None
+                    if _ok:
+                        if _tgt:
+                            set_toast("USB 有线已开启：http://10.7.0.1:%d/ 高速直连" % HTTP_PORT, 5.0)
+                        else:
+                            set_toast("USB 有线已关闭（无线 Wi-Fi 不受影响）", 4.0)
+                    else:
+                        set_toast("USB 有线切换未完成，请查看状态后重试", 4.0)
+                    log("usb switch target=%s ok=%s" % (_tgt, _ok))
                 prev_on = state_on
                 state_on = running()
                 if state_on:
@@ -1546,7 +1649,7 @@ def main():
             vm, _vh = hud_view(now)
             sig = (
                 time.strftime("%H:%M:%S", time.localtime(now)),
-                state_on, awake_on,
+                state_on, awake_on, usb_busy, bool(usb_st.get('enabled')),
                 awake_limit,
                 (-1 if awake_limit <= 0 else int(awake_until - now)) if awake_on else -1,
                 modal, hs, vm,
