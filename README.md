@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.3**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.4**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -23,7 +23,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **主题管理**：在线主题来自 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）「⬇ 下载安装」直接下载到临时目录 → 校验 → 自动解压覆盖到 `/data/banana/themes` → 写入主题设置并立即刷新主菜单（无需重启掌机），压缩包不保存在掌机；「📥 导入本地主题」支持一次选多个主题 ZIP 批量导入，也支持合集包（多级嵌套 ZIP）：上传后列出包内找到的主题，勾选后批量解压覆盖安装（不保留 ZIP），**导入不会自动切换主题**，需在本地主题列表点「应用主题」才生效；本地主题库只读取 `/data/banana/themes` 的主题 JSON 文件（卡片网格 + 在线或已解压文件里的预览图，优先使用主题 JSON 的 `preview` / `preview_bottom` 指定图与 `description` 中文描述）；每个本地主题带「详情」按钮，可查看完整中文说明与上屏 / 下屏双屏预览，「应用主题」只切换主题并立即刷新，「删除」移除该主题的 JSON 与它安装的文件，「恢复默认」还原主题设置并立即生效（保留已安装主题）；连续点多个下载按队列逐个串行安装、断点续传；默认主题 Banana Dusk 随应用预置并自动解压安装、标为「🔒 默认主题」，不能删除
 - **胖头鱼魔改主题包（Edge 3D）**：主题管理「📥 导入本地主题」支持上传 Edge 3D 主题包 ZIP（根目录主题 JSON 带 `edge3d` 标记 + `edge3d/` 负载）：校验包内 `SHA256SUMS.txt` 后安装到 `/data/store/apps/edge-3d` 并注册 Apps 开关，主题库只放入口标记 JSON 与图标（类型显示「魔改」）；导入不自动启用，点「应用主题」直接把掌机主菜单切到 Edge 3D 界面（不写 `theme` 设置），「恢复默认主题」时若正在 Edge 3D 会先切回原版；Edge 3D 运行时应用普通主题会保持 Edge 3D 界面不被打断。
 - **素材刮削 · 在线刮削**：默认先走掌机自带 `banana-scrape` 封面刮削，刮不到的再走在线素材库 API（地址与密钥只在卡上 `banana/cfm_media_online.json` 配置，不入库不显示）兜底；当前是胖头鱼魔改主题（`dsog_*` / `DS Original *`）时解锁 `cart` 实体卡带 / `label` 卡带标签槽位
-- **素材刮削**：页头「🖼 素材刮削」，掌机端直接读卡上素材 zip，给 GB/GBC/GBA/NDS 的 ROM 补**封面 / 实体卡带 / 卡带标签**（`roms/<平台>/media/<box|cart|label>/<ROM名>.<png|jpg>`）；随包索引 `media_index.json.gz`，T1 精确默认勾选、T2/T3 候选人工确认，写入逐文件 fsync + os.sync 落盘
+- **刮削集成在游戏管理页**：不单独设「素材刮削」网页页（旧 `/media` 地址自动跳转游戏管理页）；在「🎮 游戏管理」第 3 步游戏列表右上角点「⚡ 自动刮削」，选择平台、游戏与刮削阶段即可批量补齐封面（本地卡内素材匹配 + 在线刮削），全程在掌机端执行
 - **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）；支持「📥 导入本地应用」与「🧩 导入 Ports」上传 ZIP（含多级目录与多级嵌套 ZIP，最多 4 层）直接安装并显示上传 / 解压进度条，新增「🎮 本地 Ports」页签查看 / 卸载卡上 Ports 游戏（图标自动识别、卸载无残留）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
@@ -132,7 +132,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.1.3.tar.gz -C /data
+tar xzf CananaFileManager-1.1.4.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -149,7 +149,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.1.3
+python3 tools/make-local-package.py 1.1.4
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -157,10 +157,10 @@ python3 tools/make-local-package.py 1.1.3
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.1.3
+python3 tools/make-store-package.py 1.1.4
 ```
 
-输出 `dist/CananaFileManager-1.1.3-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.1.4-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -171,7 +171,7 @@ python3 tools/make-store-package.py 1.1.3
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.3`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.4`
 
 ## 安全
 
@@ -219,6 +219,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.1.4**（CFM 纯中文独立版）— **剥离独立「素材刮削」网页页**（刮削功能已完整集成在「游戏管理」页右上角「⚡ 自动刮削」中）：移除 `media.py` 内独立页面 HTML 模板与页面渲染路由，旧 `/media` 地址直接 302 跳转到 `/library` 游戏管理页；同步关闭仅独立页使用、会回显卡内绝对目录路径的接口（`plan` / `sources` / `apply`），只保留游戏管理自动刮削所需的 4 个接口（`state` / `games` / `scrape` / `stop`），API 密钥只从卡上配置文件读取、不在网页回显；顶栏统一为文件管理 / 游戏管理 / 商店管理 / 主题管理四个标签（版本号、防休眠、智能调速、BananaDeck、深色开关全部一致），全页面空闲去闪烁保持不变。
 - **1.1.3**（CFM 纯中文独立版）— 新增 **「🖥 BananaDeck」网页副屏面板与内嵌服务**（兼容 CFM/BFM 三源规则：电脑运行 1.0.3+ `BananaDeck-PC.exe` 时优先显示电脑数据并支持通知推送，未开 exe 时掌机自动使用 CFM 8081 / BFM 8080 内嵌服务；支持网页推送 QQ/Discord/自定义消息、一键切换主题约 1 秒热换肤、实时状态卡片）；主题下拉框改为选中即应用且轮询不重置展开状态；**优化网页空闲重绘**：USB 状态栏、防休眠按钮与最近推送仅在内容变化时更新 DOM，后台隐藏标签页暂停轮询并在切回时补刷，减少同时开多个网页时的画面闪烁。**全页面顶栏与防闪烁统一**：游戏管理、商店管理、主题管理、素材刮削四个子页面顶栏与文件管理页完全对齐（相同的标签导航与高亮、`v版本 · Power by acggxx` 版本号、`防休眠`、`智能调速`、`BananaDeck` 开关弹窗与 `深色` 切换均可用，中英文切换按钮同步保留）；四个子页面自身的防休眠倒计时与商店任务计时器也改为仅内容变化时写 DOM，子页面空闲不再每 0.5 秒重绘。
 - **1.1.2**（CFM 纯中文独立版）— 自适应控速重构为**窄甜区水位控制（38~65MB Dirty+Writeback）**：避免 TF 卡进入 TLC 直写/GC 慢速段前把脏页攒到 124MB 内核硬顶卡死；内核主动限速时不叠加 sleep，低水位干净期按 +8%/2s 比例自动爬升甜点位（最高 128 MiB/s，高性能卡不被固定上限限速），分卡记忆按安全上限起步；新增网页顶栏 **「⚡ 智能调速：开/关」开关**（关闭即零限速直通写入，即时生效并持久化到 `data/up_adapt_enabled.json`）；补偿定时唤醒开销，网页 8 秒速度窗口增加左端线性插值；**修复掌机下屏菜单 USB 有线开关触摸点击无响应**（卡片状态值 `clock` 被误写为 `idle`）并增加点击日志。
 - **1.1.1**（CFM 纯中文独立版）— 自适应控速升级为**分卡自学习甜点位**（按物理卡独立学习并持久化上限：干净期自动向上探测不被固定 26 封顶、最高探至 64MiB/s，持续高脏页时温和回调地板 16MiB/s，杜绝单次 GC 棘轮锁死）；修复下屏 HUD 速度采样被提前裁剪为 3.2 秒的问题（`_xfer_clean` 保留 8.5s，与网页浮窗统一为真实 8 秒平滑窗口）；修正更新日志重复条目。
