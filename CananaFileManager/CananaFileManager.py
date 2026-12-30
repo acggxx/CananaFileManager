@@ -91,7 +91,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.1.5"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.1.6"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {

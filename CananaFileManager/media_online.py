@@ -29,7 +29,40 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-SYSTEM_IDS = ["gb", "gbc", "gba", "nds"]
+ONLINE_API_SYSTEM_IDS = ("gb", "gbc", "gba", "nds")
+SYSTEM_IDS = list(ONLINE_API_SYSTEM_IDS)
+_SCAN_CACHE = {"exts": None, "order": None}
+
+
+def _scan_systems():
+    """自动刮削可扫描的全部平台 -> 扩展名元组（与 library.BANANA_SYSTEMS 对齐）。"""
+    if _SCAN_CACHE["exts"] is not None:
+        return _SCAN_CACHE["exts"]
+    exts, order = {}, []
+    try:
+        import library as _lib
+        for sid, info in _lib.BANANA_SYSTEMS.items():
+            es = sorted({str(e).lower().lstrip(".") for e in info.get("ext", ()) if e},
+                        key=lambda x: (-len(x), x))
+            es = tuple("." + e for e in es)
+            if es:
+                exts[sid] = es
+                order.append(sid)
+    except Exception:
+        pass
+    for sid, es in (("gb", (".gb", ".zip", ".7z")), ("gbc", (".gbc", ".gb", ".zip", ".7z")),
+                    ("gba", (".gba", ".zip", ".7z")), ("nds", (".nds", ".zip", ".7z"))):
+        if sid not in exts:
+            exts[sid] = es
+            order.append(sid)
+    _SCAN_CACHE["exts"] = exts
+    _SCAN_CACHE["order"] = order
+    return exts
+
+
+def _all_system_ids():
+    _scan_systems()
+    return list(_SCAN_CACHE["order"] or [])
 SLOT_IDS = ["box", "cart", "label"]
 
 # 接口地址与密钥不入库，只在卡上 banana/cfm_media_online.json（或环境变量）配置
@@ -492,7 +525,7 @@ def _norm_title(s):
 def _library_fetch_v1(sess):
     """API 密钥模式：/api/v1/roms 分页（每页 200 条，按平台；每页扣 1 积分）。"""
     platforms, counts = {}, {}
-    for sysn in SYSTEM_IDS:
+    for sysn in ONLINE_API_SYSTEM_IDS:
         plat = sysn.upper()
         rows = []
         offset = 0
@@ -614,8 +647,6 @@ def _api_match(lib_idx, media_mod, sysn, stem):
 
 
 # ---------- ① 卡1 / 卡2 内部天马 / ES-DE 素材匹配 ----------
-_ROM_EXTS4 = {"gb": (".gb", ".zip", ".7z"), "gbc": (".gbc", ".gb", ".zip", ".7z"),
-              "gba": (".gba", ".zip", ".7z"), "nds": (".nds", ".zip", ".7z")}
 _IMG_READ = (".png", ".jpg", ".jpeg")
 _REGION_TAIL = re.compile(
     r"(?:usa|europe|eu|japan|jp|world|asia|korea|china|cn|taiwan|rev\d+|v\d+(?:\.\d+)*|"
@@ -631,20 +662,21 @@ _LOCAL_SKIP = {
 
 
 def _sys_of_folder(name):
-    """把卡上的系统目录名（gba / GBA hack / NDS / GBC官方 …）归到 gb/gbc/gba/nds。"""
+    """把卡上的系统目录名（SFC / PS / GBA hack / SMS …）归到平台 id（覆盖全部已支持平台）。"""
     low = str(name or "").strip().lower()
-    if low in _ROM_EXTS4:
+    if not low:
+        return ""
+    exts_map = _scan_systems()
+    if low in exts_map:
         return low
     try:
         import library as _lib
-        if low in _lib.BANANA_SYSTEMS and low in _ROM_EXTS4:
-            return low
         a = _lib._ALIAS_LOWER.get(low)
-        if a in _ROM_EXTS4:
+        if a in exts_map:
             return a
     except Exception:
         pass
-    for sid in ("gbc", "gba", "gb", "nds"):
+    for sid in sorted(exts_map.keys(), key=len, reverse=True):
         if low.startswith(sid):
             rest = low[len(sid):].strip()
             if not rest or not rest[0].isascii() or not rest[0].isalnum() or rest[0] in " _-":
@@ -672,7 +704,7 @@ def scan_rom_folders(base):
         sid = _sys_of_folder(name)
         if not sid:
             continue
-        exts = _ROM_EXTS4[sid]
+        exts = _scan_systems()[sid]
         roms, seen = [], set()
         try:
             for cur, dirs, files in os.walk(d):
@@ -680,7 +712,7 @@ def scan_rom_folders(base):
                 depth = 0 if rel == "." else rel.count(os.sep) + 1
                 if depth >= 2:
                     dirs[:] = []
-                dirs[:] = [x for x in dirs if x.lower() != "media"]
+                dirs[:] = [x for x in dirs if x.lower() not in ("media", "imgs") and not x.startswith(".")]
                 for f in sorted(files):
                     low = f.lower()
                     for ext in exts:
@@ -1018,7 +1050,7 @@ def _run_local_stage(base, opts, res, media_mod, source_roots):
         lstats["engine"], lstats.get("imgs", 0), lstats["es"], lstats["legacy"],
         ("（" + "；".join(lstats["dirs"][:6]) + "）") if lstats["dirs"] else ""))
     if not total_roms:
-        _log("所选范围内没有可刮削的 GB/GBC/GBA/NDS ROM")
+        _log("所选范围内没有可刮削的 ROM")
         res["local"] = stats
         return
     if not (lstats["engine"] or lstats["es"] or lstats["legacy"]):
@@ -1267,7 +1299,7 @@ def list_games(base):
         "theme": th,
         "allowed_slots": allowed_slots(base),
         "device": {"available": bool(_scrape_tool()), "source": th.get("boxart_source")},
-        "systems": [systems[s] for s in SYSTEM_IDS if s in systems],
+        "systems": [systems[s] for s in _all_system_ids() if s in systems],
         "games": games,
         "total": len(games),
     }
@@ -1334,7 +1366,7 @@ def start_scrape(base, body, media_mod):
         return {"ok": False, "error": "至少选择一个刮削类型（封面 / 实体卡带 / 卡带标签）"}
     systems = []
     if isinstance(body.get("systems"), (list, tuple)):
-        systems = [str(s) for s in body["systems"] if str(s) in SYSTEM_IDS]
+        systems = [str(s) for s in body["systems"] if str(s) in _scan_systems()]
     games = []
     if isinstance(body.get("games"), (list, tuple)):
         games = [str(k) for k in body["games"] if isinstance(k, str) and 0 < len(k) < 600][:20000]

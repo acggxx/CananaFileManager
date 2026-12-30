@@ -4,11 +4,11 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.5**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.6**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
-给掌机用的浏览器文件服务器与游戏管理台。同一个 Wi-Fi 下，电脑或手机的浏览器打开就能浏览、上传、下载、整理掌机里的文件；内置「游戏管理」，可识别 21 个平台的 ROM 并按名称匹配封面，把本地素材（天马 / ES-DE / SaveDeck）里缺的封面补进掌机。纯 Python 3 标准库，一个文件，零依赖，跑在 BananaOS（Anbernic RG DS / RG DS Plus，RK3568）上，任何带 `python3` 的 Linux 也都能跑。
+给掌机用的浏览器文件服务器与游戏管理台。同一个 Wi-Fi 下，电脑或手机的浏览器打开就能浏览、上传、下载、整理掌机里的文件；内置「游戏管理」，可识别 59 个平台的 ROM 并按名称匹配封面，把本地素材（天马 / ES-DE / SaveDeck）里缺的封面补进掌机。纯 Python 3 标准库，一个文件，零依赖，跑在 BananaOS（Anbernic RG DS / RG DS Plus，RK3568）上，任何带 `python3` 的 Linux 也都能跑。
 
 ```
 http://<掌机IP>:8081/     明文 HTTP，无证书提示，速度更快（推荐）
@@ -19,7 +19,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 - **双存储卡**：卡1 `/data`、卡2 `/run/sd2`（插卡才显示），顶层随意切换并保留当前目录
 - **文件管理**：浏览 / 下载 / 多选上传 / 上传文件夹 / 拖拽上传 / 新建 / 重命名 / 删除 / 递归搜索 / 排序 / 多选批量（ZIP、复制、移动、删除）/ 整目录流式 ZIP64 下载 / 机内复制移动粘贴；电脑端鼠标右键菜单与拖框多选、手机竖屏 MT 风格排版（长按多选 + 底部操作条）；md / txt 等文本文件支持在线打开、编辑、保存（带行号与 Markdown 预览）
-- **游戏管理**：21 平台 ROM 识别与封面刮削（不再显示 Ports，Ports 改到商店管理里管理）、本地 ROM 对比与「掌机已有 ROM」两种模式、多文件夹选择、子文件夹勾选弹窗、拖入多文件夹、手动封面、列表 / 封面墙、封面大小切换
+- **游戏管理**：59 平台 ROM 识别与封面刮削（不再显示 Ports，Ports 改到商店管理里管理）、本地 ROM 对比与「掌机已有 ROM」两种模式、多文件夹选择、子文件夹勾选弹窗、拖入多文件夹、手动封面、列表 / 封面墙、封面大小切换
 - **主题管理**：在线主题来自 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）「⬇ 下载安装」直接下载到临时目录 → 校验 → 自动解压覆盖到 `/data/banana/themes` → 写入主题设置并立即刷新主菜单（无需重启掌机），压缩包不保存在掌机；「📥 导入本地主题」支持一次选多个主题 ZIP 批量导入，也支持合集包（多级嵌套 ZIP）：上传后列出包内找到的主题，勾选后批量解压覆盖安装（不保留 ZIP），**导入不会自动切换主题**，需在本地主题列表点「应用主题」才生效；本地主题库只读取 `/data/banana/themes` 的主题 JSON 文件（卡片网格 + 在线或已解压文件里的预览图，优先使用主题 JSON 的 `preview` / `preview_bottom` 指定图与 `description` 中文描述）；每个本地主题带「详情」按钮，可查看完整中文说明与上屏 / 下屏双屏预览，「应用主题」只切换主题并立即刷新，「删除」移除该主题的 JSON 与它安装的文件，「恢复默认」还原主题设置并立即生效（保留已安装主题）；连续点多个下载按队列逐个串行安装、断点续传；默认主题 Banana Dusk 随应用预置并自动解压安装、标为「🔒 默认主题」，不能删除
 - **胖头鱼魔改主题包（Edge 3D）**：主题管理「📥 导入本地主题」支持上传 Edge 3D 主题包 ZIP（根目录主题 JSON 带 `edge3d` 标记 + `edge3d/` 负载）：校验包内 `SHA256SUMS.txt` 后安装到 `/data/store/apps/edge-3d` 并注册 Apps 开关，主题库只放入口标记 JSON 与图标（类型显示「魔改」）；导入不自动启用，点「应用主题」直接把掌机主菜单切到 Edge 3D 界面（不写 `theme` 设置），「恢复默认主题」时若正在 Edge 3D 会先切回原版；Edge 3D 运行时应用普通主题会保持 Edge 3D 界面不被打断。
 - **素材刮削 · 在线刮削**：默认先走掌机自带 `banana-scrape` 封面刮削，刮不到的再走在线素材库 API（地址与密钥只在卡上 `banana/cfm_media_online.json` 配置，不入库不显示）兜底；当前是胖头鱼魔改主题（`dsog_*` / `DS Original *`）时解锁 `cart` 实体卡带 / `label` 卡带标签槽位
@@ -36,12 +36,13 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 
 ### 平台识别与封面匹配
 
-- **21 个平台**：NES、SNES、GB、GBC、GBA、NDS、N64、**Nintendo 3DS**（`.3ds/.cci/.cxi/.app/.cia/.3dsx`）、Mega Drive、PS1、**PlayStation 2**（`.iso/.chd/.cso/.bin/.cue/.m3u`）、PSP、PICO-8、Commodore 64、ZX Spectrum、Arcade（FBNEO）、Neo Geo、CPS-1 / CPS-2 / CPS-3、Game & Watch（**Ports 目录不再识别显示**，Ports 游戏请到「商店管理 → 本地 Ports」查看与卸载）
-- **平台目录别名**：`GBA hack` / `GBA vib` → gba，`famicom`、`FC官方` / `FC非官方` / `FC hack` → nes，`sfc` / `SFC hack` → snes，`MD` / `MD hack` → megadrive，`pico8` → pico-8，`PS1` / `PCSX2` / `3DS` / `N3DS` 等都能识别；`NGC` / `WII` / `DC` 等不支持的目录自动跳过，不会按扩展名误归到别的平台
-- **三种素材来源**：
+- **59 个平台**（对齐 BananaOS 0.8.1 原生 `systems.conf` 并扩充常见整合包平台）：NES（FC）、SNES（SFC）、GB、GBC、GBA、NDS、N64、3DS（含 `.3ds/.cci/.cxi/.app/.cia/.3dsx`）、Mega Drive（MD）、PlayStation（PS / PS1）、PS2、PSP、Dreamcast（DC）、Master System（SMS）、Game Gear（GG）、32X、Mega CD、SG-1000、WonderSwan / WSC、Neo Geo Pocket / Color、Virtual Boy、Pokémon mini、PC Engine / PCE-CD、Atari 2600 / 5200 / 7800 / 800 / Lynx、C64、ZX Spectrum、DOS、ColecoVision、Intellivision、Vectrex、Odyssey 2、Amstrad CPC、Amiga、Atari ST、MSX、VIC-20、Arcade（MAME / FBNEO / HBMAME / VARCADE）、Neo Geo、Neo Geo CD、CPS-1 / CPS-2 / CPS-3、NAOMI、Atomiswave、Game & Watch、PICO-8、TIC-80、Arduboy、EasyRPG、OpenBOR 等（**Ports 目录不作为 ROM 平台显示**，Ports 游戏请到「商店管理 → 本地 Ports」查看与卸载）
+- **199 个平台目录 / 压缩包别名**：`SFC`、`PS`、`MD`、`FC`、`SMS`、`GG`、`GW`、`WS`、`VB`、`PCE`、`PCECD`、`A2600`、`POKE`、`DREAMCAST` / `DC`、`VARCADE` / `HBMAME` / `PGM2`（→ arcade）、`GBA hack`（→ gba）、`FC`（→ nes）、`PS1` / `PSX`（→ psx）、`TG16`（→ pcengine）等都能识别；`PORTS` 不作为 ROM 平台扫描；`NGC` / `WII` / `PSVITA` 为当前原生不支持的平台，自动跳过不误归类
+- **四种素材来源（含扁平封面目录 Imgs）**：
   - 天马：`media/<游戏>/` 下的 `boxfront`（封面）、`logo`（字标）、`cover`
   - ES-DE：`downloaded_media/` 下的 `covers` / `marquees`，支持嵌套目录
   - SaveDeck：`<平台>/savedeck.toml` + `<平台>/media/<游戏>/cover.png|jpg`，解析其中的 `name` / `file` / `cover`；缺失 `cover` 字段时回退 `x_pegasus_assets_box_front` / `x_pegasus_assets_logo`
+  - Imgs 扁平同名封面：`<平台>/Imgs/<与 ROM 同名>.png|jpg|jpeg|webp`（如 `SFC/Imgs/B 某某[BM].png` 对应同名 `.smc/.sfc` 游戏），按精确同名优先匹配封面
 - **匹配规则**：PNG > JPG > WEBP 优先级；`cover.png` / `cover.jpg` / `cover.webp` 均识别；5 级名称匹配（精确 → 去括号 → 前缀变体 → 模糊 ≥ 0.80 → 不匹配）；多版本共用封面目录、`name` 与文件名不同、`大标题 · 分卷` 多碟条目、带 `(Disc N)` 的 ROM 都能对上；WebP 封面在浏览器里转成 PNG 再上传
 - **只传缺的**：已有封面的游戏自动跳过；手动指定的封面优先；上传目标为掌机 `media/box`、`media/label` 对应位置
 
@@ -132,7 +133,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.1.5.tar.gz -C /data
+tar xzf CananaFileManager-1.1.6.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -149,7 +150,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.1.5
+python3 tools/make-local-package.py 1.1.6
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -157,10 +158,10 @@ python3 tools/make-local-package.py 1.1.5
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.1.5
+python3 tools/make-store-package.py 1.1.6
 ```
 
-输出 `dist/CananaFileManager-1.1.5-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.1.6-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -171,7 +172,7 @@ python3 tools/make-store-package.py 1.1.5
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.5`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.6`
 
 ## 安全
 
@@ -219,6 +220,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.1.6**（CFM 纯中文独立版）— **支持 Imgs 扁平封面 + 自动刮削全平台开放 + 平台表扩充至 59 个（199 个别名）**：封面索引新增 `Imgs` 桶，识别 `<平台>/Imgs/<游戏同名>.png|jpg|jpeg|webp` 扁平封面并按精确同名优先匹配（例如整包 `D:\QQD\SFC` 下 906 个原生 `.smc/.sfc` ROM 可 100% 精确匹配同名 Imgs 封面），扫描 ROM 时跳过 `Imgs` 图片目录；自动刮削弹窗与后端不再写死 GB / GBC / GBA / NDS 四平台，放开为扫描卡上实际存在的全部支持平台（在线 API 仅对受支持源发请求，不浪费积分），卡 1 已能直接刮削此前漏掉的 Mega Drive 118 个游戏、卡 2 支持 SFC 等整合目录；平台表从 21 扩到 **59 个**、目录/压缩包别名扩到 **199 个**，完整识别截图整合包的 `PS / SMS / GG / GW / WS / VB / PCE / PCECD / A2600 / HBMAME / VARCADE / EASYRPG` 等目录与 `SFC.zip / PS.zip` 压缩包名；`DC / DREAMCAST` 改为支持原生 Dreamcast，移出跳过名单；`ports` 不作为 ROM 平台（避免把启动脚本当 ROM 扫出）。
 - **1.1.5**（CFM 纯中文独立版）— **商店/主题/游戏页顶栏与文件页像素级对齐 + 智能调速切页不再闪变**：彻底清理子页面样式串扰（商店 `.tabs{margin:14px 0 10px}`、主题 `.tabs{margin-bottom:10px}` 污染顶栏 `nav.tabs` 导致顶栏被撑到 71px/57px），锁定子页面顶栏与文件页桌面端完全一致的字号（14px）、标签高度（29px）、深色按钮底色（`#1e2731`）与当前页高亮色（`#2f6ac0`），窄屏保持同样的 sticky 吸顶与紧凑布局；桌面端统一预留滚动条槽位（`scrollbar-gutter:stable`），消除文件页（有滚动条）与商店/主题页（无滚动条）之间右侧按钮组左右偏移 15px 的问题。修复「智能调速」按钮在切换页面时先显示「开」再跳回「关」的闪变：服务端直接把真实开关状态写入首屏 HTML 按钮样式/文字与 JS `AP_ON` 初值，后台请求仅在状态外部变化时同步（DOM 变更去重），中英文界面均生效。
 - **1.1.4**（CFM 纯中文独立版）— **剥离独立「素材刮削」网页页**（刮削功能已完整集成在「游戏管理」页右上角「⚡ 自动刮削」中）：移除 `media.py` 内独立页面 HTML 模板与页面渲染路由，旧 `/media` 地址直接 302 跳转到 `/library` 游戏管理页；同步关闭仅独立页使用、会回显卡内绝对目录路径的接口（`plan` / `sources` / `apply`），只保留游戏管理自动刮削所需的 4 个接口（`state` / `games` / `scrape` / `stop`），API 密钥只从卡上配置文件读取、不在网页回显；顶栏统一为文件管理 / 游戏管理 / 商店管理 / 主题管理四个标签（版本号、防休眠、智能调速、BananaDeck、深色开关全部一致），全页面空闲去闪烁保持不变。
 - **1.1.3**（CFM 纯中文独立版）— 新增 **「🖥 BananaDeck」网页副屏面板与内嵌服务**（兼容 CFM/BFM 三源规则：电脑运行 1.0.3+ `BananaDeck-PC.exe` 时优先显示电脑数据并支持通知推送，未开 exe 时掌机自动使用 CFM 8081 / BFM 8080 内嵌服务；支持网页推送 QQ/Discord/自定义消息、一键切换主题约 1 秒热换肤、实时状态卡片）；主题下拉框改为选中即应用且轮询不重置展开状态；**优化网页空闲重绘**：USB 状态栏、防休眠按钮与最近推送仅在内容变化时更新 DOM，后台隐藏标签页暂停轮询并在切回时补刷，减少同时开多个网页时的画面闪烁。**全页面顶栏与防闪烁统一**：游戏管理、商店管理、主题管理、素材刮削四个子页面顶栏与文件管理页完全对齐（相同的标签导航与高亮、`v版本 · Power by acggxx` 版本号、`防休眠`、`智能调速`、`BananaDeck` 开关弹窗与 `深色` 切换均可用，中英文切换按钮同步保留）；四个子页面自身的防休眠倒计时与商店任务计时器也改为仅内容变化时写 DOM，子页面空闲不再每 0.5 秒重绘。
