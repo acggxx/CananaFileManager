@@ -22,7 +22,9 @@ media/box、media/cart、media/label 文件夹对所有主题开放，刮削类�
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -301,113 +303,256 @@ def _label_files(base):
     return out
 
 
-def _run_device_stage(base, res, opts=None):
-    opts = opts or {}
-    if "box" not in (opts.get("slots") or SLOT_IDS):
-        _log("在线刮削只产出封面；未选择「封面」类型，跳过在线刮削")
-        res["device"] = {"ran": False, "skipped": True}
-        return
-    tool = _scrape_tool()
-    if not tool:
-        _log("未找到 /usr/bin/banana-scrape，跳过在线刮削")
-        res["device"] = {"ran": False, "error": "banana-scrape not found"}
-        return
-    th = theme_info(base)
-    _set(phase="device", phaseText="② 在线刮削", done=0, total=0,
-         msg="启动中…")
-    _log("启动在线刮削：%s（boxart_source=%s）" % (tool, th.get("boxart_source")))
-    # 选了部分平台/游戏时：banana-scrape 没有范围参数，只能整卡跑；结束后丢弃范围外的新封面
-    scope = None
-    if opts.get("systems") or opts.get("games"):
-        scoped = _filter_folders(scan_rom_folders(base), opts.get("systems"), opts.get("games"))
-        scope = set()
-        for fd in scoped:
-            dlow = os.path.realpath(fd["dir"]).lower()
-            for rom in fd["roms"]:
-                scope.add((dlow, rom["stem"].lower()))
-        _log("已按平台/游戏筛选：掌机 banana-scrape 会整卡运行，结束后只保留所选游戏的封面")
+def _parse_systems_conf(path):
+    """只读解析 systems.conf -> {section_id: {key: value}}（保持顺序）。"""
+    out, cur = {}, None
     try:
-        with open(STATUS_PATH, "w", encoding="utf-8") as f:
-            f.write("running 0 0 |starting\n")
-    except Exception:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or line.startswith(";"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    cur = line[1:-1].strip()
+                    if cur not in out:
+                        out[cur] = {}
+                    continue
+                if cur is not None and "=" in line:
+                    k, v = line.split("=", 1)
+                    out[cur][k.strip()] = v.strip()
+    except OSError:
         pass
-    env = dict(os.environ)
-    env["BANANA_ROMS"] = os.path.join(base, "roms")
-    labels_before = _label_files(base)
-    boxes_before = _box_files(base)
+    return out
+
+
+def _box_dir_map(box_dir):
+    """读取 media/box 目录内 {stem_lower: 完整路径}（只读）。"""
+    m = {}
     try:
-        proc = subprocess.Popen([tool], env=env, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL)
-    except Exception as e:
-        _log("启动 banana-scrape 失败：%s" % e)
-        res["device"] = {"ran": False, "error": str(e)[:200]}
+        for n in os.listdir(box_dir):
+            stem, ext = os.path.splitext(n)
+            if ext.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                fp = os.path.join(box_dir, n)
+                if os.path.isfile(fp):
+                    m.setdefault(stem.lower(), fp)
+    except OSError:
+        pass
+    return m
+
+
+def _run_device_stage(base, res, opts=None):
+    """阶段②机内刮削：调用 banana-scrape 联网补封面（只补 box，不覆盖已有图）。
+    用 /tmp 临时暂存区（符号链接 + 独立临时 systems.conf）给机内工具补齐新规则：
+    1) SFC / PS / FC 等整合包别名目录合并到原生段 ID（snes / psx / nes ...）；
+    2) 只暂存所选平台/游戏范围内的 ROM，不再整卡刮削后再删图；
+    3) 已有封面预置符号链接跳过，新下载封面原子写回 ROM 真实所在目录；
+    4) BANANA_SD2 指向空目录隔离另一张卡，结束后清理 /tmp 暂存区。
+    不修改 /usr/bin/banana-scrape、/etc/banana/systems.conf 或任何系统文件。
+    """
+    opts = opts or {}
+    slots = opts.get("slots") or SLOT_IDS
+    tool = _scrape_tool()
+    if "box" not in slots or not tool:
+        _log("机内刮削只产出封面；未选择「封面」类型或无 banana-scrape，跳过机内刮削")
+        res["device"] = {"ran": False, "skipped": True, "written": 0}
         return
-    _DEV_PROC["p"] = proc
-    last_line = ""
-    last_sys = ""
-    last_mark = 0
-    while proc.poll() is None:
-        if _STOP.is_set():
-            _set(msg="正在停止在线刮削…")
-            try:
-                proc.terminate()
-                proc.wait(timeout=4)
-            except Exception:
-                try:
-                    proc.kill()
-                except Exception:
-                    pass
+    base = os.path.realpath(base)
+    native = {}
+    for cp in ("/run/banana/systems.conf", "/etc/banana/systems.conf"):
+        native = _parse_systems_conf(cp)
+        if native:
             break
-        ln = _read_status()
-        if ln != last_line:
-            last_line = ln
-            st, done, total, text = _parse_status(ln)
-            if st == "running":
-                _set(done=done, total=total, msg=text)
-                sysname = text.split("|", 1)[0].strip() if "|" in text else ""
-                if sysname and sysname != last_sys:
-                    last_sys = sysname
-                    _log("在线刮削：%s（%d/%d）" % (sysname, done, total))
-                if done > 0 and done - last_mark >= 100:
-                    last_mark = done
-                    _log("在线刮削进度 %d/%d（%s）" % (done, total, last_sys or "…"))
-        time.sleep(0.8)
-    rc = proc.wait()
-    _DEV_PROC["p"] = None
-    st, done, total, text = _parse_status(_read_status())
-    # banana-scrape 会把「标题画面」写进 media/label；卡带标签只走服务器 API，丢弃本次新写的 label
-    dropped = 0
-    for fp in sorted(_label_files(base) - labels_before):
-        try:
-            os.remove(fp)
-            dropped += 1
-        except OSError:
-            pass
-    if dropped:
-        _log("已忽略在线刮削写入的标题画面 %d 张（media/label 卡带标签只走 API）" % dropped)
-    # 按平台/游戏筛选时，丢弃范围外的新封面
-    box_dropped = 0
-    if scope is not None:
-        for fp in sorted(_box_files(base) - boxes_before):
-            folder_dir = os.path.realpath(os.path.dirname(os.path.dirname(os.path.dirname(fp)))).lower()
-            stem = os.path.splitext(os.path.basename(fp))[0].lower()
-            if (folder_dir, stem) not in scope:
+    scoped = _filter_folders(scan_rom_folders(base), opts.get("systems"), opts.get("games"))
+    all_exts = _scan_systems()
+    groups = {}       # sid -> [(staged_filename, real_rom_path)]
+    name_maps = {}    # sid -> {sname_lower: sstem}
+    targets = {}      # (sid, sstem_lower) -> [(real_dir, real_stem)]
+    skipped_dirs = set()
+    for item in scoped:
+        sid = item["sys"]
+        if sid not in native or sid == "ports":
+            skipped_dirs.add(item["folder"])
+            continue
+        real_dir = item["dir"]
+        glist = groups.setdefault(sid, [])
+        nmap = name_maps.setdefault(sid, {})
+        for r in item["roms"]:
+            rp = os.path.join(real_dir, r["rel"])
+            if not os.path.isfile(rp):
+                continue
+            ext = os.path.splitext(r["name"])[1]
+            sname = r["stem"] + ext
+            skey = sname.lower()
+            if skey in nmap:
+                targets.setdefault((sid, nmap[skey].lower()), []).append((os.path.dirname(rp), r["stem"]))
+                continue
+            nmap[skey] = r["stem"]
+            glist.append((sname, rp))
+            targets.setdefault((sid, r["stem"].lower()), []).append((os.path.dirname(rp), r["stem"]))
+    groups = {k: v for k, v in groups.items() if v}
+    if not groups:
+        res["device"] = {"ran": False, "skipped": True, "written": 0}
+        _log("机内刮削：所选范围没有机内原生平台可刮削的 ROM，已跳过")
+        return
+    if skipped_dirs:
+        _log("机内刮削：以下非原生段目录交给①本地素材匹配处理：" + ", ".join(sorted(skipped_dirs)[:12]))
+    th = theme_info(base)
+    stage_root = tempfile.mkdtemp(prefix="cfm_bs_stage_")
+    proc = None
+    try:
+        stage_roms = os.path.join(stage_root, "roms")
+        empty_sd2 = os.path.join(stage_root, "empty_sd2")
+        os.makedirs(stage_roms, exist_ok=True)
+        os.makedirs(empty_sd2, exist_ok=True)
+        conf_path = os.path.join(stage_root, "systems.conf")
+        conf_lines = []
+        for sid, glist in groups.items():
+            sec = dict(native[sid])
+            sec["folder"] = sid
+            extra_exts = [str(e).lstrip(".") for e in all_exts.get(sid, ()) if e]
+            exts = list(dict.fromkeys(list(str(sec.get("ext", "")).split()) + extra_exts))
+            sec["ext"] = " ".join(exts)
+            conf_lines.append("[" + sid + "]")
+            for k, v in sec.items():
+                conf_lines.append("%s=%s" % (k, v))
+            sdir = os.path.join(stage_roms, sid)
+            sbox = os.path.join(sdir, "media", "box")
+            os.makedirs(sbox, exist_ok=True)
+            box_cache = {}
+            for fn, rp in glist:
+                sp = os.path.join(sdir, fn)
                 try:
-                    os.remove(fp)
-                    box_dropped += 1
+                    os.symlink(rp, sp)
                 except OSError:
-                    pass
-        if box_dropped:
-            _log("已丢弃所选范围外的新封面 %d 张" % box_dropped)
-    if dropped or box_dropped:
+                    shutil.copyfile(rp, sp)
+                real_d = os.path.dirname(rp)
+                if real_d not in box_cache:
+                    box_cache[real_d] = _box_dir_map(os.path.join(real_d, "media", "box"))
+                ex_cov = box_cache[real_d].get(os.path.splitext(fn)[0].lower())
+                if ex_cov:
+                    link_name = os.path.join(sbox, os.path.splitext(fn)[0] + os.path.splitext(ex_cov)[1])
+                    if not os.path.lexists(link_name):
+                        try:
+                            os.symlink(ex_cov, link_name)
+                        except OSError:
+                            pass
+        with open(conf_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(conf_lines) + "\n")
+
+        env = dict(os.environ)
+        env["BANANA_ROMS"] = stage_roms
+        env["BANANA_SYSTEMS"] = conf_path
+        env["BANANA_SD2"] = empty_sd2
+        _set(phase="device", phaseText="② 机内刮削", done=0, total=0,
+             msg="机内刮削：已合并别名目录并限定在所选范围…")
+        _log("机内刮削：已启用 SFC/PS 等别名目录合并与所选范围精确暂存刮削，跳过已有封面")
+        _log("启动在线刮削：%s（boxart_source=%s）" % (tool, th.get("boxart_source") or "默认"))
         try:
-            os.sync()
+            with open(STATUS_PATH, "w", encoding="utf-8") as f:
+                f.write("running 0 0 |starting\n")
         except Exception:
             pass
-    res["device"] = {"ran": True, "rc": rc, "state": st, "done": done, "total": total,
-                     "text": text, "label_dropped": dropped, "box_dropped": box_dropped}
-    _log("在线刮削结束：rc=%s %s %s" % (rc, st or "", text or ""))
-
+        try:
+            proc = subprocess.Popen([tool], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception as e:
+            _log("启动 banana-scrape 失败：%s" % e)
+            res["device"] = {"ran": False, "error": str(e)[:200]}
+            return
+        with _JOB_LOCK:
+            _DEV_PROC["p"] = proc
+        last_line, last_sys, last_mark = "", "", 0
+        while proc.poll() is None:
+            if _STOP.is_set():
+                _set(msg="正在停止机内刮削…")
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=4)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+                break
+            ln = _read_status()
+            if ln != last_line:
+                last_line = ln
+                st, done, total, text = _parse_status(ln)
+                if st == "running":
+                    _set(done=done, total=total, msg=text)
+                    sysname = text.split("|", 1)[0].strip() if "|" in text else ""
+                    if sysname and sysname != last_sys:
+                        last_sys = sysname
+                        _log("在线刮削：%s（%d/%d）" % (sysname, done, total))
+                    if done > 0 and done - last_mark >= 100:
+                        last_mark = done
+                        _log("在线刮削进度 %d/%d（%s）" % (done, total, last_sys or "…"))
+            time.sleep(0.8)
+        rc = proc.wait()
+        with _JOB_LOCK:
+            _DEV_PROC["p"] = None
+        st, done, total, text = _parse_status(_read_status())
+        written = 0
+        if not _STOP.is_set():
+            real_root_prefix = os.path.join(base, "roms") + os.sep
+            real_dir_listing = {}
+            for sid in groups:
+                sbox = os.path.join(stage_roms, sid, "media", "box")
+                try:
+                    names = os.listdir(sbox)
+                except OSError:
+                    continue
+                for n in names:
+                    src = os.path.join(sbox, n)
+                    if os.path.islink(src) or not os.path.isfile(src):
+                        continue
+                    stem, ext = os.path.splitext(n)
+                    if ext.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+                        continue
+                    tlist = targets.get((sid, stem.lower()))
+                    if not tlist:
+                        cands = [v for (k_sid, k_st), v in targets.items()
+                                 if k_sid == sid and k_st and stem.lower().startswith(k_st)]
+                        tlist = cands[0] if len(cands) == 1 else []
+                    for rdir, rstem in tlist:
+                        real_dir = os.path.realpath(rdir)
+                        if real_dir != base and not real_dir.startswith(real_root_prefix):
+                            continue
+                        bdir = os.path.join(real_dir, "media", "box")
+                        if bdir not in real_dir_listing:
+                            real_dir_listing[bdir] = _box_dir_map(bdir)
+                        if rstem.lower() in real_dir_listing[bdir]:
+                            continue
+                        try:
+                            os.makedirs(bdir, exist_ok=True)
+                            dst = os.path.join(bdir, rstem + ext.lower())
+                            tmp_dst = dst + ".cfmtmp"
+                            shutil.copyfile(src, tmp_dst)
+                            os.replace(tmp_dst, dst)
+                            real_dir_listing[bdir][rstem.lower()] = dst
+                            written += 1
+                        except OSError:
+                            pass
+            if written:
+                try:
+                    os.sync()
+                except Exception:
+                    pass
+        res["device"] = {
+            "ran": True, "rc": rc, "state": st, "done": done, "total": total, "text": text,
+            "written": written, "label_dropped": 0, "box_dropped": 0,
+            "scoped_roms": sum(len(v) for v in groups.values()),
+        }
+        _log("在线刮削结束：rc=%s %s %s" % (rc, st or "", text or ""))
+        _log("机内刮削封面已按所选范围写回（跳过已有封面与标题画面）")
+    finally:
+        with _JOB_LOCK:
+            _DEV_PROC["p"] = None
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        shutil.rmtree(stage_root, ignore_errors=True)
 
 # ---------- 在线素材库 API（只用 API 密钥，不再使用 Cookie 账号登录） ----------
 class OnlineSession:
@@ -1385,7 +1530,7 @@ def start_scrape(base, body, media_mod):
         if "device" in stages:
             pid = _device_busy()
             if pid:
-                return {"ok": False, "error": "掌机自带刮削正在运行（pid %s），请等它结束，或先取消勾选「在线刮削」" % pid}
+                return {"ok": False, "error": "掌机自带刮削正在运行（pid %s），请等它结束，或先取消勾选「机内刮削」" % pid}
         # 素材来源（卡1 / 卡2 两张卡都扫，含两卡的 roms/<平台>/Imgs）；写入目标始终是 base 这张卡
         roots = []
         src_list = [base]

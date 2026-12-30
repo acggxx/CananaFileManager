@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.6**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.7**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -23,7 +23,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **主题管理**：在线主题来自 BananaThemes 主题库（<https://zjz1012.github.io/BananaThemes/>）「⬇ 下载安装」直接下载到临时目录 → 校验 → 自动解压覆盖到 `/data/banana/themes` → 写入主题设置并立即刷新主菜单（无需重启掌机），压缩包不保存在掌机；「📥 导入本地主题」支持一次选多个主题 ZIP 批量导入，也支持合集包（多级嵌套 ZIP）：上传后列出包内找到的主题，勾选后批量解压覆盖安装（不保留 ZIP），**导入不会自动切换主题**，需在本地主题列表点「应用主题」才生效；本地主题库只读取 `/data/banana/themes` 的主题 JSON 文件（卡片网格 + 在线或已解压文件里的预览图，优先使用主题 JSON 的 `preview` / `preview_bottom` 指定图与 `description` 中文描述）；每个本地主题带「详情」按钮，可查看完整中文说明与上屏 / 下屏双屏预览，「应用主题」只切换主题并立即刷新，「删除」移除该主题的 JSON 与它安装的文件，「恢复默认」还原主题设置并立即生效（保留已安装主题）；连续点多个下载按队列逐个串行安装、断点续传；默认主题 Banana Dusk 随应用预置并自动解压安装、标为「🔒 默认主题」，不能删除
 - **胖头鱼魔改主题包（Edge 3D）**：主题管理「📥 导入本地主题」支持上传 Edge 3D 主题包 ZIP（根目录主题 JSON 带 `edge3d` 标记 + `edge3d/` 负载）：校验包内 `SHA256SUMS.txt` 后安装到 `/data/store/apps/edge-3d` 并注册 Apps 开关，主题库只放入口标记 JSON 与图标（类型显示「魔改」）；导入不自动启用，点「应用主题」直接把掌机主菜单切到 Edge 3D 界面（不写 `theme` 设置），「恢复默认主题」时若正在 Edge 3D 会先切回原版；Edge 3D 运行时应用普通主题会保持 Edge 3D 界面不被打断。
 - **素材刮削 · 在线刮削**：默认先走掌机自带 `banana-scrape` 封面刮削，刮不到的再走在线素材库 API（地址与密钥只在卡上 `banana/cfm_media_online.json` 配置，不入库不显示）兜底；当前是胖头鱼魔改主题（`dsog_*` / `DS Original *`）时解锁 `cart` 实体卡带 / `label` 卡带标签槽位
-- **刮削集成在游戏管理页**：不单独设「素材刮削」网页页（旧 `/media` 地址自动跳转游戏管理页）；在「🎮 游戏管理」第 3 步游戏列表右上角点「⚡ 自动刮削」，选择平台、游戏与刮削阶段即可批量补齐封面（本地卡内素材匹配 + 在线刮削），全程在掌机端执行
+- **刮削集成在游戏管理页**：不单独设「素材刮削」网页页（旧 `/media` 地址自动跳转游戏管理页）；在「🎮 游戏管理」第 3 步游戏列表右上角点「⚡ 自动刮削」，选择平台、游戏与刮削阶段即可批量补齐封面（① 本地素材/Imgs 匹配 + ② 机内 banana-scrape 刮削：支持别名目录合并、按所选范围精确刮削、跳过已有封面），全程在掌机端执行
 - **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）；支持「📥 导入本地应用」与「🧩 导入 Ports」上传 ZIP（含多级目录与多级嵌套 ZIP，最多 4 层）直接安装并显示上传 / 解压进度条，新增「🎮 本地 Ports」页签查看 / 卸载卡上 Ports 游戏（图标自动识别、卸载无残留）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
@@ -133,7 +133,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.1.6.tar.gz -C /data
+tar xzf CananaFileManager-1.1.7.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -150,7 +150,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.1.6
+python3 tools/make-local-package.py 1.1.7
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -158,10 +158,10 @@ python3 tools/make-local-package.py 1.1.6
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.1.6
+python3 tools/make-store-package.py 1.1.7
 ```
 
-输出 `dist/CananaFileManager-1.1.6-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.1.7-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -172,7 +172,7 @@ python3 tools/make-store-package.py 1.1.6
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.6`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.7`
 
 ## 安全
 
@@ -220,6 +220,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.1.7**（CFM 纯中文独立版）— **机内刮削（banana-scrape）支持别名目录合并与所选范围精确刮削**：自动刮削第②阶段明确命名为「② 机内刮削」，与①本地素材匹配（含 Imgs 扁平封面）职责清晰分工、先后接力不冲突（①先补本地现成封面，②跳过①刚补好的封面只补剩余缺失项）；②底层仍调用掌机原生 `/usr/bin/banana-scrape` 在线下载封面，但在应用包装层通过 `/tmp` 临时符号链接暂存区与独立临时 `systems.conf`（`BANANA_SYSTEMS` / `BANANA_ROMS`）自动把 `SFC`/`snes`、`PS`/`psx`、`FC`/`nes` 等整合包别名目录合并到对应原生平台段，机内工具能直接识别；不再整卡裸跑后再删图——只暂存并处理你勾选的平台/游戏，不触碰未勾选部分；自动跳过已有封面（不覆盖），隔离另一张卡（`BANANA_SD2` 指向空目录），不写标题画面 label 到卡上，只把新封面原子写回各 ROM 真实所在目录 `media/box`，用完自动清理暂存区；界面完成提示直接显示「机内刮削新增 N 张」。全程不修改 `/usr/bin/banana-scrape` 与 `/etc/banana/systems.conf` 等任何系统文件；同步中英 i18n 词条。
 - **1.1.6**（CFM 纯中文独立版）— **支持 Imgs 扁平封面 + 自动刮削全平台开放 + 平台表扩充至 59 个（199 个别名）**：封面索引新增 `Imgs` 桶，识别 `<平台>/Imgs/<游戏同名>.png|jpg|jpeg|webp` 扁平封面并按精确同名优先匹配（例如整包 `D:\QQD\SFC` 下 906 个原生 `.smc/.sfc` ROM 可 100% 精确匹配同名 Imgs 封面），扫描 ROM 时跳过 `Imgs` 图片目录；自动刮削弹窗与后端不再写死 GB / GBC / GBA / NDS 四平台，放开为扫描卡上实际存在的全部支持平台（在线 API 仅对受支持源发请求，不浪费积分），卡 1 已能直接刮削此前漏掉的 Mega Drive 118 个游戏、卡 2 支持 SFC 等整合目录；平台表从 21 扩到 **59 个**、目录/压缩包别名扩到 **199 个**，完整识别截图整合包的 `PS / SMS / GG / GW / WS / VB / PCE / PCECD / A2600 / HBMAME / VARCADE / EASYRPG` 等目录与 `SFC.zip / PS.zip` 压缩包名；`DC / DREAMCAST` 改为支持原生 Dreamcast，移出跳过名单；`ports` 不作为 ROM 平台（避免把启动脚本当 ROM 扫出）。
 - **1.1.5**（CFM 纯中文独立版）— **商店/主题/游戏页顶栏与文件页像素级对齐 + 智能调速切页不再闪变**：彻底清理子页面样式串扰（商店 `.tabs{margin:14px 0 10px}`、主题 `.tabs{margin-bottom:10px}` 污染顶栏 `nav.tabs` 导致顶栏被撑到 71px/57px），锁定子页面顶栏与文件页桌面端完全一致的字号（14px）、标签高度（29px）、深色按钮底色（`#1e2731`）与当前页高亮色（`#2f6ac0`），窄屏保持同样的 sticky 吸顶与紧凑布局；桌面端统一预留滚动条槽位（`scrollbar-gutter:stable`），消除文件页（有滚动条）与商店/主题页（无滚动条）之间右侧按钮组左右偏移 15px 的问题。修复「智能调速」按钮在切换页面时先显示「开」再跳回「关」的闪变：服务端直接把真实开关状态写入首屏 HTML 按钮样式/文字与 JS `AP_ON` 初值，后台请求仅在状态外部变化时同步（DOM 变更去重），中英文界面均生效。
 - **1.1.4**（CFM 纯中文独立版）— **剥离独立「素材刮削」网页页**（刮削功能已完整集成在「游戏管理」页右上角「⚡ 自动刮削」中）：移除 `media.py` 内独立页面 HTML 模板与页面渲染路由，旧 `/media` 地址直接 302 跳转到 `/library` 游戏管理页；同步关闭仅独立页使用、会回显卡内绝对目录路径的接口（`plan` / `sources` / `apply`），只保留游戏管理自动刮削所需的 4 个接口（`state` / `games` / `scrape` / `stop`），API 密钥只从卡上配置文件读取、不在网页回显；顶栏统一为文件管理 / 游戏管理 / 商店管理 / 主题管理四个标签（版本号、防休眠、智能调速、BananaDeck、深色开关全部一致），全页面空闲去闪烁保持不变。

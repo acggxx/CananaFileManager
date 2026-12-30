@@ -420,7 +420,7 @@ _TEXTS = {
     "footnote": "封面目标路径：roms/<平台>/media/box/<名字>.<png|jpg>（字标在 media/label）。"
         "掌机上已有同名 ROM 时跳过 ROM，只补缺的封面 / 字标；WebP 会在浏览器里转成 PNG。"
         "右上角「⚡ 自动刮削」会先弹出二次菜单选择平台 / 游戏 / 刮削阶段，依次执行："
-        "① 卡1/卡2 内部天马 · ES-DE · Imgs 素材匹配 → ② 在线刮削，只补缺失的封面；"
+        "① 卡1/卡2 内部天马 · ES-DE · Imgs 素材匹配 → ② 机内刮削，只补缺失的封面；"
         "两卡 roms/<平台>/Imgs 也是封面。"
         "手动封面只影响本次上传；要从掌机清理，先勾选游戏再点「删除所选」（可选仅删封面或删 ROM 与封面）。"
         "切到「掌机已有 ROM」可不选本地目录，直接列出卡上已有游戏与封面并清理；"
@@ -705,7 +705,7 @@ html.dark .dlgwarn{background:#3a1d1d;border-color:#5c2d2d;color:#f0a3a3}
   <button class="btn" id="mLib" onclick="setMode('local')">[[tab_local]]</button>
   <button class="btn" id="mCard" onclick="setMode('card')">[[tab_card]]</button>
   <span style="flex:1"></span>
-  <button class="btn pri" id="asBtn" onclick="openAutoScrapeDlg()" title="弹出二次菜单选择平台 / 游戏 / 刮削阶段；顺序：① 卡1/卡2 天马·ES·Imgs 素材匹配 → ② 在线刮削，只补封面，已有图不覆盖">⚡ 自动刮削</button>
+  <button class="btn pri" id="asBtn" onclick="openAutoScrapeDlg()" title="弹出二次菜单选择平台 / 游戏 / 刮削阶段；顺序：① 卡1/卡2 天马·ES·Imgs 素材匹配 → ② 机内刮削，只补封面，已有图不覆盖">⚡ 自动刮削</button>
  </div>
  <div id="asPanel" style="display:none;margin:-4px 0 10px">
   <div class="asbar"><i id="asBar"></i></div>
@@ -1632,7 +1632,7 @@ function updateTargetInfo(){
  if(TARGET.free!=null)s+=L(' · 可用 ')+fmt(TARGET.free);
  $('tgtInfo').textContent=s;
 }
-/* ===== 自动刮削：① 卡1/卡2 天马·ES 素材匹配 → ② 在线刮削（仅封面） ===== */
+/* ===== 自动刮削：① 卡1/卡2 天马·ES 素材匹配 → ② 机内刮削（仅封面） ===== */
 let AS_POLL=null,AS_RUN=false,AS_PREV=false,AS_ST=null;
 function jpost(u,body){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}).then(function(r){return r.json();});}
 function asRender(st){
@@ -1660,9 +1660,9 @@ function asRender(st){
 }
 function asSummary(job){
  const r=(job&&job.result)||{},parts=[];
- if(r.local)parts.push(L('本地天马/ES ')+(r.local.written||0)+L(' 张'));
+ if(r.local)parts.push(L('本地素材 ')+(r.local.written||0)+L(' 张'));
  if(r.online)parts.push(L('服务器 ')+((r.online.box||0)+(r.online.cart||0))+L(' 张'));
- if(r.device&&r.device.ran)parts.push(L('在线刮削已执行'));
+ if(r.device&&r.device.ran)parts.push(L('机内刮削新增 ')+(r.device.written||0)+L(' 张'));
  return parts.length?('：'+parts.join('，')):'';
 }
 function asPoll(silent){
@@ -1755,14 +1755,14 @@ function asDlgOptsHtml(){
  }
  let h='<div class="asd-t">'+L('刮削阶段')+'</div><div class="asd-opt">';
  h+=ck('local',L('① 本地素材匹配（卡1/卡2 天马 · ES · Imgs）'),ASD.stages.local,false,'按卡上素材匹配封面','asDlgSetStage');
- h+=ck('device',L('② 在线刮削'),ASD.stages.device,!ASD.devAvail,L('掌机没有 /usr/bin/banana-scrape'),'asDlgSetStage');
+ h+=ck('device',L('② 机内刮削'),ASD.stages.device,!ASD.devAvail,(ASD.devAvail?L('机内 banana-scrape 联网刮封面：已合并 SFC/PS 等别名目录，只刮所选范围并跳过已有封面'):L('掌机没有 /usr/bin/banana-scrape')),'asDlgSetStage');
  h+='</div>';
  h+='<div class="asd-t">'+L('刮削类型')+'</div><div class="asd-opt">';
  h+=ck('box',L('封面（box）'),ASD.slots.box,false,'本地/掌机/服务器都可补','asDlgSetSlot');
  h+='</div>';
  let note='';
  if(!ASD.devAvail)note+=(note?' ':'')+L('在线刮削不可用，已自动跳过。');
- if(ASD.stages.device)note+=(note?' ':'')+L('提示：在线刮削只能整卡运行，选部分平台/游戏时只保留所选范围的封面。');
+ if(ASD.stages.device)note+=(note?' ':'')+L('提示：机内刮削只处理所选平台/游戏（自动合并 SFC、PS 等别名目录），跳过已有封面且不碰另一张卡；本地 Imgs 扁平封面由①匹配。');
  if(note)h+='<div class="hint" style="margin-top:6px">'+esc(note)+'</div>';
  return h;
 }
