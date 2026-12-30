@@ -91,7 +91,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.1.1"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.1.2"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -225,8 +225,8 @@ class TransferCanceled(Exception):
 
 def _xfer_clean(s, now):
     pts = s.get("samples") or []
-    cut = now - 8.5   # 与 _xfer_speed 及网页浮窗 8 秒窗口一致（留 0.5s 余量防边界丢样本）
-    while len(pts) > 2 and pts[0][0] < cut:
+    cut = now - 8.5   # 与 _xfer_speed 8 秒窗口一致；保留窗口左界外紧邻的 1 个前驱锚点供插值
+    while len(pts) > 2 and pts[1][0] < cut:
         pts.pop(0)
     s["samples"] = pts
 
@@ -246,12 +246,31 @@ def _xfer_track(s, have, now=None):
 
 
 def _xfer_speed(s, now):
-    pts = [p for p in (s.get("samples") or []) if now - p[0] <= 8.0]
-    if len(pts) >= 2:
-        dt = pts[-1][0] - pts[0][0]
-        db = pts[-1][1] - pts[0][1]
-        if dt >= 0.2 and db > 0:
-            return db / dt
+    """8 秒滚动均速：以 now 与当前 have 为右端点，并对左端 cut=now-8 线性插值，避免跨停顿采样缺口漏算停顿时间。"""
+    have_now = max(0, int(s.get("have", 0) or 0))
+    cut = now - 8.0
+    pre = None
+    pts = []
+    for p in (s.get("samples") or []):
+        if p[0] < cut:
+            pre = p
+        elif p[0] <= now:
+            pts.append(p)
+    if pre is not None and pts:
+        span = max(1e-6, pts[0][0] - pre[0])
+        frac = min(1.0, max(0.0, (cut - pre[0]) / span))
+        t0 = cut
+        b0 = pre[1] + frac * (pts[0][1] - pre[1])
+    elif pts:
+        t0, b0 = pts[0]
+    elif pre is not None:
+        t0, b0 = cut, have_now
+    else:
+        return 0.0
+    dt = now - t0
+    db = max(0.0, have_now - b0)
+    if dt >= 0.2 and db > 0:
+        return db / dt
     return 0.0
 
 
@@ -350,7 +369,7 @@ def _local_progress(job, n):
         job["last_prog"] = now
         pts = job["samples"]
         pts.append((now, job["have"]))
-        cut = now - 3.2
+        cut = now - 8.5
         while len(pts) > 2 and pts[0][0] < cut:
             pts.pop(0)
     return True
@@ -775,15 +794,20 @@ def _part_size(path):
 # 自适应上传控速：按物理设备号分卡自动学习甜点位（令牌桶匀速 + Dirty 水位反馈 + 甜点位自学习）
 # 每张卡独立记忆 cap（长期甜点位上限）：连续干净自动向上探测（好卡不被 26 封顶），
 # 仅在 30s 内多次持续受压时才温和下调 cap（地板 16MB/s），避免单次 GC 尖峰导致棘轮锁死。
-UP_PACE_INIT_BPS = 26 * 1024 * 1024      # 首次见到新卡的起始甜点位 26 MiB/s
-UP_PACE_MIN_BPS = 14 * 1024 * 1024       # 瞬时 rate 极端过载时的绝对硬底 14 MiB/s
-UP_PACE_CAP_FLOOR_BPS = 16 * 1024 * 1024 # 学习上限 cap 的最低地板 16 MiB/s（绝不锁到十几以下）
-UP_PACE_MAX_BPS = 64 * 1024 * 1024       # 自动上探的最高探测天花板 64 MiB/s
+UP_PACE_INIT_BPS = 22 * 1024 * 1024       # 新卡起始基准速率 22 MiB/s（连续比例反馈自动爬到真实甜点位）
+UP_PACE_MIN_BPS = 10 * 1024 * 1024        # 最低基准保护 8 MiB/s
+UP_PACE_CAP_FLOOR_BPS = 10 * 1024 * 1024 # 基准下限 8 MiB/s
+UP_PACE_MAX_BPS = 128 * 1024 * 1024      # 高性能卡甜点位自动慢探天花板 128 MiB/s
 _UP_ADAPT = {}
+_UP_HANDLES = {}
+_UP_HANDLES_LOCK = threading.Lock()
 _UP_ADAPT_LOCK = threading.Lock()
 _UP_ADAPT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "adaptive_pace.json")
 _UP_ADAPT_SAVED = {"t": 0.0}
+_UP_DIRTY_CACHE = {"ts": 0.0, "mb": 0.0}
 _UP_ADAPT_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "adaptive_pace.log")
+_UP_ADAPT_STATE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "up_adapt_enabled.json")
+_UP_ADAPT_ENABLED = {"on": True, "loaded": False}
 
 
 def _up_adapt_log(msg):
@@ -800,6 +824,49 @@ def _up_adapt_log(msg):
         pass
 
 
+def _up_adapt_is_enabled():
+    """智能调速开关：默认开启；状态持久化在 data/up_adapt_enabled.json（仅包内文件，不动系统）。"""
+    with _UP_ADAPT_LOCK:
+        if not _UP_ADAPT_ENABLED["loaded"]:
+            _UP_ADAPT_ENABLED["loaded"] = True
+            try:
+                if os.path.isfile(_UP_ADAPT_STATE_FILE):
+                    import json as _json
+                    with open(_UP_ADAPT_STATE_FILE, encoding="utf-8") as _f:
+                        d = _json.load(_f)
+                    if isinstance(d, dict) and "on" in d:
+                        _UP_ADAPT_ENABLED["on"] = bool(d.get("on"))
+            except Exception:
+                pass
+        return bool(_UP_ADAPT_ENABLED["on"])
+
+
+def _up_adapt_set_enabled(on):
+    on = bool(on)
+    with _UP_ADAPT_LOCK:
+        _UP_ADAPT_ENABLED["on"] = on
+        _UP_ADAPT_ENABLED["loaded"] = True
+        for _a in _UP_ADAPT.values():
+            try:
+                _a["next_ts"] = time.monotonic()
+            except Exception:
+                pass
+        tmp = _UP_ADAPT_STATE_FILE + ".tmp"
+        try:
+            import json as _json
+            with open(tmp, "w", encoding="utf-8") as _f:
+                _f.write(_json.dumps({"on": on}))
+            os.replace(tmp, _UP_ADAPT_STATE_FILE)
+        except Exception:
+            try:
+                if os.path.isfile(tmp):
+                    os.remove(tmp)
+            except OSError:
+                pass
+    _up_adapt_log("smart-pace toggle -> %s" % ("ON" if on else "OFF (unthrottled)"))
+    return on
+
+
 def _up_adapt_load_saved():
     try:
         if os.path.isfile(_UP_ADAPT_FILE):
@@ -813,14 +880,13 @@ def _up_adapt_load_saved():
 
 
 def _up_adapt_saved_cap_mb(dev):
-    """读取该物理设备上次学到的甜点位上限（兼容旧的纯数值格式）。"""
+    """读取该卡持久化的甜点位参考值；新文件起步最多用 22.5 MiB/s，防止继承上次末尾峰值过热撞墙。"""
     try:
         v = _up_adapt_load_saved().get(dev)
         if isinstance(v, dict):
             v = v.get("cap")
         if isinstance(v, (int, float)) and v > 0:
-            mb = float(v)
-            return max(16.0, min(64.0, mb))
+            return max(14.0, min(22.5, float(v)))
     except Exception:
         pass
     return None
@@ -834,7 +900,8 @@ def _up_adapt_save_locked(now, force=False):
         import json as _json
         data = {}
         for k, a in _UP_ADAPT.items():
-            data[k] = {"cap": round(a["cap"] / 1048576.0, 1)}
+            b = a.get("cap", UP_PACE_INIT_BPS)
+            data[k] = {"cap": round(b / 1048576.0, 1)}
         tmp = _UP_ADAPT_FILE + ".tmp"
         with open(tmp, "w", encoding="utf-8") as _f:
             _json.dump(data, _f)
@@ -844,14 +911,19 @@ def _up_adapt_save_locked(now, force=False):
 
 
 def _read_dirty_mb():
+    # 返回 Dirty + Writeback 总水位（MB）：正在往 TF 卡回写的页同样占用卡片 IO 队列，
+    # 只读 Dirty 会在回写进行时误判「缓存已清空」而盲目加速撞卡（981MB 小内存尤甚）。
+    d = wb = 0
     try:
         with open("/proc/meminfo", encoding="utf-8") as _f:
             for _ln in _f:
                 if _ln.startswith("Dirty:"):
-                    return int(_ln.split()[1]) / 1024.0
+                    d = int(_ln.split()[1]) / 1024.0
+                elif _ln.startswith("Writeback:"):
+                    wb = int(_ln.split()[1]) / 1024.0
+        return d + wb
     except Exception:
-        pass
-    return 0.0
+        return 0.0
 
 
 def _up_dev_key(path):
@@ -862,84 +934,90 @@ def _up_dev_key(path):
         return "default"
 
 
+def _up_dirty_mb_cached():
+    """0.2s 缓存读取全局 Dirty+Writeback（MiB），内核脏页节流本来就是全局共享，无需逐块重读 /proc。"""
+    now = time.monotonic()
+    if now - _UP_DIRTY_CACHE["ts"] >= 0.2:
+        _UP_DIRTY_CACHE["mb"] = _read_dirty_mb()
+        _UP_DIRTY_CACHE["ts"] = now
+    return _UP_DIRTY_CACHE["mb"]
+
+
 def _up_adapt_pace(part, n, w_dt):
-    """分卡甜点位自学习令牌桶控速：rate 随脏页瞬时收油/快速回血，cap 按卡体质长期自学习。"""
+    """v7d 甜水位窄死区（38~65MB）+ 唤醒开销补偿 + 快卡比例爬升 + 内核节流不叠加 sleep。
+
+    针对 TF 卡 SLC 缓存高速段与 TLC 直写/GC 慢速段周期交替特性：
+    - 在 38~65MB 死区内保持 cap 不变；低于 38MB 缓慢爬升（+0.6/+0.25 MiB/s，快卡最高探到 128 MiB/s）；
+    - 一旦窗口均水位超过 65MB 或 avg_w > 10ms 立即收 8%/2s，把 Dirty 拦截在 100MB 以下、远离 124MB 硬顶；
+    - 若出现 avg_w > 25ms（内核已在 balance_dirty_pages 主动限速），再收 20% 并同步重置 next_ts，
+      避免内核 f.write 阻塞之上再叠加 time.sleep 双重限速导致恢复期拉更长；地板 10 MiB/s 且低水位快速爬回。
+    """
+    if not _up_adapt_is_enabled():
+        return
     MB = 1048576.0
     dev = _up_dev_key(part)
     now = time.monotonic()
     sleep_s = 0.0
-    force_save = False
+    log_msg = None
+    w_dt = float(w_dt or 0.0)
+
     with _UP_ADAPT_LOCK:
         a = _UP_ADAPT.get(dev)
         if a is None:
             saved_mb = _up_adapt_saved_cap_mb(dev)
-            cap0 = (saved_mb * MB) if saved_mb else UP_PACE_INIT_BPS
-            a = {"rate": cap0, "cap": cap0, "tokens": cap0 * 0.25, "last_t": now,
-                 "last_decide": now, "over_cnt": 0, "cuts": [], "clean_since": None,
-                 "last_cap_t": now}
+            cap0 = (saved_mb * MB) if saved_mb else 22.0 * MB
+            cap0 = max(UP_PACE_CAP_FLOOR_BPS, min(UP_PACE_MAX_BPS, cap0))
+            a = {"cap": cap0, "next_ts": now, "last_active": now, "win_t0": now,
+                 "w_sum": 0.0, "w_cnt": 0, "p_samples": []}
             _UP_ADAPT[dev] = a
-            _up_adapt_log("init dev=%s start=%.1f cap=%.1f (auto sweet-spot)" % (dev, a["rate"] / MB, a["cap"] / MB))
-        if now - a["last_decide"] >= 1.0:
-            rate_old = a["rate"]
-            dirty_mb = _read_dirty_mb()
-            # 1) 全区间比例调速（无死区）：脏页越高收油越强，干净时回血到 cap
-            if dirty_mb > 115.0:
-                a["rate"] = max(UP_PACE_MIN_BPS, a["rate"] * 0.80)
-            elif dirty_mb > 95.0:
-                a["rate"] = max(UP_PACE_MIN_BPS, a["rate"] * 0.94)
-            elif dirty_mb > 62.0:
-                a["rate"] = max(UP_PACE_CAP_FLOOR_BPS, a["rate"] * 0.985)
-            elif dirty_mb < 42.0:
-                if a["rate"] < a["cap"]:
-                    a["rate"] = min(a["cap"], a["rate"] + 2.5 * MB)
+            log_msg = "init dev=%s cap=%.1f (v7c narrow sweet 38-65)" % (dev, cap0 / MB)
+        elif now - a["last_active"] > 2.0:
+            a["win_t0"] = now
+            a["w_sum"] = 0.0
+            a["w_cnt"] = 0
+            a["p_samples"] = []
+            if a["next_ts"] < now:
+                a["next_ts"] = now
+        a["last_active"] = now
+        a["w_sum"] += w_dt
+        a["w_cnt"] += 1
+        a["p_samples"].append(_up_dirty_mb_cached())
 
-            # 2) 维护最近 12s 窗口的 (时间, rate, dirty) 样本
-            a.setdefault("win", []).append((now, a["rate"] / MB, dirty_mb))
-            a["win"] = [w for w in a["win"] if now - w[0] <= 12.5]
-
-            # 3) 每 12s 根据窗口平均脏页水位学习甜点位上限 cap（目标水位带 35~55MB）
-            win_span = (now - a["win"][0][0]) if a.get("win") else 0.0
-            if win_span >= 10.0 and now - a["last_cap_t"] >= 12.0:
-                avg_dirty = sum(w[2] for w in a["win"]) / len(a["win"])
-                avg_rate = sum(w[1] for w in a["win"]) / len(a["win"])
-                high_secs = sum(1 for w in a["win"] if w[2] > 80.0)
+        if now - a["win_t0"] >= 2.0:
+            if a["w_cnt"] >= 10 and a["p_samples"]:
+                p_avg = sum(a["p_samples"]) / len(a["p_samples"])
+                avg_w_ms = (a["w_sum"] / a["w_cnt"]) * 1000.0
                 old_cap = a["cap"]
-                if avg_dirty < 32.0 and high_secs == 0 and a["cap"] < UP_PACE_MAX_BPS:
-                    # 窗口持续低脏页且无高水位 -> 有富余，向上探测甜点位
-                    a["cap"] = min(UP_PACE_MAX_BPS, a["cap"] + 2.0 * MB)
-                    a["rate"] = min(a["cap"], max(a["rate"], a["cap"] - 1.0 * MB))
-                elif avg_dirty > 55.0 or (avg_dirty > 45.0 and high_secs >= 5):
-                    # 窗口脏页持续偏高 -> cap 高于卡体质，温和下调到略超窗口均速
-                    a["cap"] = max(UP_PACE_CAP_FLOOR_BPS, min(a["cap"] - 1.2 * MB, max(avg_rate * 1.06, a["rate"] * 1.03)))
-                if abs(a["cap"] - old_cap) > 0.01 * MB:
-                    a["last_cap_t"] = now
-                    a["win"] = []
-                    force_save = True
-                    _up_adapt_log("cap-learn dev=%s cap=%.1f->%.1fMB/s avg_dirty=%.0fMB high_secs=%d" %
-                                  (dev, old_cap / MB, a["cap"] / MB, avg_dirty, high_secs))
-                    if a["rate"] > a["cap"]:
-                        a["rate"] = a["cap"]
+                cap = old_cap
+                if p_avg > 95.0 or avg_w_ms > 25.0:
+                    cap = max(10.0 * MB, cap * 0.80)
+                    a["next_ts"] = now      # 内核已主动限速时不叠加 sleep
+                elif p_avg > 65.0 or avg_w_ms > 10.0:
+                    cap = max(10.0 * MB, cap * 0.92)
+                elif p_avg < 30.0 and avg_w_ms < 4.0:
+                    cap = min(UP_PACE_MAX_BPS, cap + max(0.8 * MB, cap * 0.08))
+                elif p_avg < 38.0 and avg_w_ms < 4.0:
+                    cap = min(UP_PACE_MAX_BPS, cap + max(0.3 * MB, cap * 0.03))
+                a["cap"] = cap
+                log_msg = ("pace7c dev=%s cap=%.1f->%.1f avgP=%.1fMB avg_w=%.2fms"
+                           % (dev, old_cap / MB, cap / MB, p_avg, avg_w_ms))
+                _up_adapt_save_locked(now, force=False)
+            a["win_t0"] = now
+            a["w_sum"] = 0.0
+            a["w_cnt"] = 0
+            a["p_samples"] = []
 
-            if abs(a["rate"] - rate_old) > 0.05 * MB:
-                _up_adapt_log("dev=%s rate=%.1f cap=%.1f dirty=%.0fMB" % (dev, a["rate"] / MB, a["cap"] / MB, dirty_mb))
-            a["last_decide"] = now
-            _up_adapt_save_locked(now, force=force_save)
+        if a["next_ts"] < now - 0.2:
+            a["next_ts"] = now
+        a["next_ts"] += n / max(1.0, a["cap"])
+        sl = a["next_ts"] - now
+        if sl > 0.0015:
+            sleep_s = min(sl - 0.0012, 0.025)   # 补偿 time.sleep 约 1.2ms 唤醒开销，避免周期偏长 10%
 
-        dt = now - a["last_t"]
-        if dt > 5.0:
-            dt = 0.0
-        a["last_t"] = now
-        bucket_cap = max(6 * MB, a["rate"] * 0.35)
-        a["tokens"] = min(bucket_cap, a["tokens"] + dt * a["rate"])
-        a["tokens"] -= n
-        if a["tokens"] < 0:
-            sleep_s = -a["tokens"] / a["rate"]
+    if log_msg:
+        _up_adapt_log(log_msg)
     if sleep_s > 0:
-        time.sleep(sleep_s if sleep_s < 0.4 else 0.4)
-
-
-_UP_HANDLES = {}
-_UP_HANDLES_LOCK = threading.Lock()
+        time.sleep(sleep_s)
 
 
 def _up_handle_close(part):
@@ -1026,8 +1104,10 @@ def up_chunk(part, fp, length, off, on_progress=None):
     f = rec["f"]
     try:
         remain = length
+        last_cb = time.monotonic() - 1.0
         while remain > 0:
-            d = reader(min(512 * 1024, remain))
+            # 读满 256KB 再落盘与计控（碎片式 read1 一次只给几 KB，会产生上千次循环和锁争抢）
+            d = fp.read(min(256 * 1024, remain))
             if not d:
                 break
             _w0 = time.monotonic()
@@ -1040,9 +1120,12 @@ def up_chunk(part, fp, length, off, on_progress=None):
             remain -= n
             # 自适应控速：按物理卡持续写速动态调整目标速率
             _up_adapt_pace(part, n, _wdt)
-            if on_progress is not None and on_progress(off + got, got) is False:
-                _up_handle_close(part)
-                raise UploadCanceled()
+            _now_cb = time.monotonic()
+            if on_progress is not None and (remain <= 0 or _now_cb - last_cb >= 0.15):
+                last_cb = _now_cb
+                if on_progress(off + got, n) is False:
+                    _up_handle_close(part)
+                    raise UploadCanceled()
         f.flush()
     except Exception:
         _up_handle_close(part)
@@ -2494,6 +2577,7 @@ html:not(.dark) .usbbar button.sec,html:not(.dark) .usbbar a.ubtn.sec{color:#334
 </style></head><body>
 <header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
+ id="ap" class="wk on" onclick="adaptToggle()" title="智能调速：开启时按 TF 卡甜点位自动控速，防缓存打满掉速；关闭则不限速直接写入（便于对比测速）">⚡ 智能调速：开</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
 <div id="usbbar" class="usbbar off"><div class="urow"><span class="wbadge">USB 状态检测中…</span><span style="font-size:12px;opacity:.8">支持 Wi-Fi + USB 有线双轨传输</span></div></div>
@@ -3500,18 +3584,22 @@ function makeCtx(t){
  let ctx={spd:0,hist:[],lastMove:Date.now(),tick:null,off:0,loaded:0};
  ctx.cur=function(){return Math.min(t.total,taskBytes(t)+ctx.loaded)};
  ctx.chunkAt=function(off,loaded){
-  ctx.off=off;ctx.loaded=loaded||0;ctx.lastMove=Date.now();touchAct()};
+  ctx.off=off;ctx.loaded=loaded||0;touchAct()};
  ctx.stop=function(){if(ctx.tick){clearInterval(ctx.tick);ctx.tick=null}};
  ctx.start=function(){
   ctx.hist=[];ctx.lastMove=Date.now();
   ctx.tick=setInterval(function(){
-   let now=Date.now(),cur=ctx.cur(),diskCur=taskBytes(t);
-   ctx.hist.push([now,diskCur]);
-   while(ctx.hist.length>2&&now-ctx.hist[0][0]>8000)ctx.hist.shift();
-   let dt=(now-ctx.hist[0][0])/1000;
+   /* 用当前连续进度（已完成分片+本片 XHR 已发字节）做 8 秒窗口均速：单片卡顿期间字节停涨则速度随时间自然回落，
+      不会因整片 8MB 台阶式跳动在 8s 窗口里忽高忽低 */
+   let now=Date.now(),cur=ctx.cur();
+   ctx.hist.push([now,cur]);
+   while(ctx.hist.length>3&&now-ctx.hist[1][0]>=8000)ctx.hist.shift();
+   let dt=(now-ctx.hist[0][0])/1000,b0=ctx.hist[0][1];
+   if(ctx.hist.length>1&&now-ctx.hist[0][0]>8000){
+    let p0=ctx.hist[0],p1=ctx.hist[1],sp=Math.max(1,p1[0]-p0[0]);
+    b0=p0[1]+Math.max(0,Math.min(1,((now-8000)-p0[0])/sp))*(p1[1]-p0[1]);dt=(now-(now-8000))/1000}
    if(dt>=0.5){
-    /* 按服务端已确认落盘字节算 8 秒窗口均速（与掌机 HUD 8s 窗口一致），抗单次 GC 尖峰跳水 */
-    let v=(diskCur-ctx.hist[0][1])/dt;if(v<0)v=0;
+    let v=(cur-b0)/dt;if(v<0)v=0;
     ctx.spd=v}
    upUI({pct:t.total?cur/t.total*100:0,
         size:fmt(cur)+' / '+fmt(t.total),
@@ -3614,11 +3702,29 @@ function batchInfo(){
  cur=Math.max(0,Math.min(t.total,Math.round(cur)));
  return '&bt='+Math.round(t.total)+'&bh='+cur;
 }
+var AP_ON=true, AP_INFLIGHT=false;
+function adaptRender(){
+ var b=document.getElementById('ap');if(!b)return;
+ b.textContent='\u26a1 \u667a\u80fd\u8c03\u901f\uff1a'+(AP_ON?'\u5f00':'\u5173');
+ b.className=AP_ON?'wk on':'wk';
+}
+function adaptToggle(){
+ if(AP_INFLIGHT)return;
+ AP_INFLIGHT=true;
+ var nxt=AP_ON?0:1;
+ fetch('/api/adapt?on='+nxt,{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+  AP_INFLIGHT=false;
+  if(j&&typeof j.enabled==='boolean'){AP_ON=j.enabled;}
+  adaptRender();
+ }).catch(function(){AP_INFLIGHT=false;});
+}
+(function apInit(){adaptRender();fetch('/api/adapt',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(j&&typeof j.enabled==='boolean'){AP_ON=j.enabled;adaptRender();}}).catch(function(){});})();
 function hudPoll(){
  let uph=(RUN&&RUN.state==='run')?'run':(Q.some(function(t){return t.state==='pause'})?'paused':'');
  let uu='/upctl?root='+encodeURIComponent(R)+'&p='+encodeURIComponent(P)+'&ack='+HUDCTL+(uph?'&up='+uph:'')+batchInfo();
  fetch(uu)
   .then(function(r){return r.json()}).then(function(j){
+   if(j&&typeof j.adapt==='boolean'&&!AP_INFLIGHT&&j.adapt!==AP_ON){AP_ON=j.adapt;adaptRender();}
    if(!j||!j.ok||!j.cmd||!j.id||j.id<=HUDCTL)return;
    HUDCTL=j.id;
    if(j.cmd==='pause'){if(RUN)pauseUpload()}
@@ -5443,6 +5549,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.close_connection = True
         except Exception:
             self.close_connection = True
+            try:
+                import traceback as _tb
+                _ef = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "handler_error.log")
+                with open(_ef, "a", encoding="utf-8") as _hf:
+                    _hf.write("=== %s %s\n%s\n" % (time.strftime("%H:%M:%S"), getattr(self, "path", ""), _tb.format_exc()))
+            except Exception:
+                pass
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[web] %s %s\n" % (self.address_string(), fmt % args))
@@ -5693,6 +5806,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if u.path == "/api/usb":
             return self._api_usb(q)
+
+        # ---------- 智能调速开关（默认开；关闭时不限速直通写入） ----------
+        if u.path == "/api/adapt":
+            wants = q.get("on")
+            if wants:
+                _up_adapt_set_enabled(str(wants[0]).strip().lower() not in ("0", "false", "off", "no", ""))
+            return self._json({"ok": True, "enabled": _up_adapt_is_enabled()})
 
         # ---------- 文本文件在线保存：POST /api/text/save?root=&p=，请求体 {"content","encoding"} ----------
         if u.path == "/api/text/save":
@@ -6058,6 +6178,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/usb":
             return self._api_usb(q)
 
+        # ---------- 智能调速开关（默认开；关闭时不限速直通写入） ----------
+        if u.path == "/api/adapt":
+            wants = q.get("on")
+            if wants:
+                _up_adapt_set_enabled(str(wants[0]).strip().lower() not in ("0", "false", "off", "no", ""))
+            return self._json({"ok": True, "enabled": _up_adapt_is_enabled()})
+
         # ---------- 防休眠共享开关：掌机菜单与网页端联动（10/20/30 分钟 / 不限时） ----------
         if u.path == "/api/awake":
             wants = q.get("on")
@@ -6324,7 +6451,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if (HUD_CTL["act"] and HUD_CTL["ack"] < HUD_CTL["id"]
                         and now - HUD_CTL["ts"] < HUD_CTL_TTL):
                     cmd, cid = HUD_CTL["act"], HUD_CTL["id"]
-            return self._json({"ok": True, "cmd": cmd, "id": cid})
+            return self._json({"ok": True, "cmd": cmd, "id": cid, "adapt": _up_adapt_is_enabled()})
 
         if u.path == "/api/hud/status":
             # 掌机下屏 HUD 轮询：当前传输进度 / 速度 / 是否连接着浏览器

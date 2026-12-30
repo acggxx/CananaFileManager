@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.1**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.2**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -132,7 +132,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.1.1.tar.gz -C /data
+tar xzf CananaFileManager-1.1.2.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -149,7 +149,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.1.1
+python3 tools/make-local-package.py 1.1.2
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -157,10 +157,10 @@ python3 tools/make-local-package.py 1.1.1
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.1.1
+python3 tools/make-store-package.py 1.1.2
 ```
 
-输出 `dist/CananaFileManager-1.1.1-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.1.2-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -171,7 +171,7 @@ python3 tools/make-store-package.py 1.1.1
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.1`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.2`
 
 ## 安全
 
@@ -219,6 +219,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.1.2**（CFM 纯中文独立版）— 自适应控速重构为**窄甜区水位控制（38~65MB Dirty+Writeback）**：避免 TF 卡进入 TLC 直写/GC 慢速段前把脏页攒到 124MB 内核硬顶卡死；内核主动限速时不叠加 sleep，低水位干净期按 +8%/2s 比例自动爬升甜点位（最高 128 MiB/s，高性能卡不被固定上限限速），分卡记忆按安全上限起步；新增网页顶栏 **「⚡ 智能调速：开/关」开关**（关闭即零限速直通写入，即时生效并持久化到 `data/up_adapt_enabled.json`）；补偿定时唤醒开销，网页 8 秒速度窗口增加左端线性插值；**修复掌机下屏菜单 USB 有线开关触摸点击无响应**（卡片状态值 `clock` 被误写为 `idle`）并增加点击日志。
 - **1.1.1**（CFM 纯中文独立版）— 自适应控速升级为**分卡自学习甜点位**（按物理卡独立学习并持久化上限：干净期自动向上探测不被固定 26 封顶、最高探至 64MiB/s，持续高脏页时温和回调地板 16MiB/s，杜绝单次 GC 棘轮锁死）；修复下屏 HUD 速度采样被提前裁剪为 3.2 秒的问题（`_xfer_clean` 保留 8.5s，与网页浮窗统一为真实 8 秒平滑窗口）；修正更新日志重复条目。
 - **1.1.0**（CFM 纯中文独立版）— 新增 **USB 有线直连**（包内自带 RNDIS 内核模块与 DHCP 脚本，`usb_net/` 自包含，仅在运行时加载到内存，不改系统目录/内核镜像；即插即用网卡地址 `10.7.0.1`，开启自动拉起 Dropbear SSH `22` 端口，网页横幅一键复制 `ssh root@10.7.0.1` / 地址 / 端口，关闭 USB 自动跳转回 Wi-Fi 地址，下屏菜单显示 SSH 直连提示）；上传写入改用句柄复用减少 exFAT 元数据反复刷盘，分片加大到 8MB 降低块间往返损耗，自适应控速按系统脏页水位临时收油与快速回血（固定 26MB/s 桶速甜点锚点，不随临时 GC 永久降速），网页与下屏速度统一为 8 秒平滑窗口
 - **1.0.26**（CFM 纯中文独立版）— 优化「导入 Ports」识别：目录里一旦有 Ports 启动脚本（如 `包名/Ports/游戏.sh`），这一层即 Ports 根，同级子文件夹（如 `BalatroDual/` 中的 `launch.sh`、`dual_touch.sh`、`installer/install.sh`）作为该 Ports 的负载整体原样放置，不再递归探测内部脚本，避免误识别出多余 Ports 条目。
