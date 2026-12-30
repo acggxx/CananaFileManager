@@ -2404,10 +2404,9 @@ function renderAwake(){
   txt='☕ 防休眠 '+(AW.limit===0?'不限时':awmmss(awLeft()));
   if(!AW.lock&&!AW.host)txt+='（受限）';
  }
- b.textContent=txt;
- b.classList.remove('on');b.classList.remove('onwarn');
- if(AW.on)b.classList.add((AW.lock||AW.host)?'on':'onwarn');
- b.title=awTitle();
+ if(b.textContent!==txt)b.textContent=txt;
+ var _awCls='wk'+(AW.on?((AW.lock||AW.host)?' on':'onwarn'):'');if(b.className!==_awCls)b.className=_awCls;
+ var _awT=awTitle();if(b.title!==_awT)b.title=_awT;
 }
 function awApply(j){
  if(!j||!j.ok)return;

@@ -60,7 +60,7 @@ MANIFEST = os.path.join(LEGACY_LIB_DIR, "applied.json")
 SITE_URL = "https://zjz1012.github.io/BananaThemes/"
 INDEX_URL = os.environ.get("CFM_THEME_INDEX") or (SITE_URL + "index.json")
 SETTINGS_CONF = os.environ.get("CFM_THEME_SETTINGS") or "/data/banana/settings.conf"
-UA = "CananaFileManager/1.1.2"
+UA = "CananaFileManager/1.1.3"
 MAX_ZIP = 64 << 20            # 单个主题包上限（网站投稿规范：单主题文件总量最多 64 MiB）
 MAX_UNZIP = 96 << 20          # 解压后总量上限
 MAX_FILES = 4000
@@ -2905,10 +2905,9 @@ function renderAwake(){
   txt='☕ 防休眠 '+(AW.limit===0?'不限时':awmmss(awLeft()));
   if(!AW.lock&&!AW.host)txt+='（受限）';
  }
- b.textContent=txt;
- b.classList.remove('on');b.classList.remove('onwarn');
- if(AW.on)b.classList.add((AW.lock||AW.host)?'on':'onwarn');
- b.title=awTitle();
+ if(b.textContent!==txt)b.textContent=txt;
+ var _awCls='wk'+(AW.on?((AW.lock||AW.host)?' on':'onwarn'):'');if(b.className!==_awCls)b.className=_awCls;
+ var _awT=awTitle();if(b.title!==_awT)b.title=_awT;
 }
 function awApply(j){
  if(!j||!j.ok)return;

@@ -91,7 +91,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.1.2"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.1.3"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -2577,7 +2577,7 @@ html:not(.dark) .usbbar button.sec,html:not(.dark) .usbbar a.ubtn.sec{color:#334
 </style></head><body>
 <header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
- id="ap" class="wk on" onclick="adaptToggle()" title="智能调速：开启时按 TF 卡甜点位自动控速，防缓存打满掉速；关闭则不限速直接写入（便于对比测速）">⚡ 智能调速：开</button><button
+ id="ap" class="wk on" onclick="adaptToggle()" title="智能调速：开启时按 TF 卡甜点位自动控速，防缓存打满掉速；关闭则不限速直接写入（便于对比测速）">⚡ 智能调速：开</button><button id="bd" class="wk" onclick="bdOpen()" title="BananaDeck 双屏副屏：兼容电脑 exe / CFM / BFM，电脑 exe 在线自动优先">🖥 BananaDeck</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
 <main>
 <div id="usbbar" class="usbbar off"><div class="urow"><span class="wbadge">USB 状态检测中…</span><span style="font-size:12px;opacity:.8">支持 Wi-Fi + USB 有线双轨传输</span></div></div>
@@ -3077,17 +3077,20 @@ function awTitle(){
  else if(!AW.lock&&AW.why==='denied')s+='；浏览器拒绝了本机 Wake Lock';
  return s;
 }
+var AWAKE_UI_CACHE={txt:null,cls:'',title:''};
 function renderAwake(){
+ if(document.hidden)return;
  let b=document.getElementById('wk');if(!b)return;
  let txt='☕ 防休眠：关';
  if(AW.on){
   txt='☕ 防休眠 '+(AW.limit===0?'不限时':awmmss(awLeft()));
   if(!AW.lock&&!AW.host)txt+='（受限）';
  }
- b.textContent=txt;
- b.classList.remove('on');b.classList.remove('onwarn');
- if(AW.on)b.classList.add((AW.lock||AW.host)?'on':'onwarn');
- b.title=awTitle();
+ let cls=(AW.on?((AW.lock||AW.host)?'on':'onwarn'):'');
+ if(AWAKE_UI_CACHE.txt!==txt){b.textContent=txt;AWAKE_UI_CACHE.txt=txt}
+ if(AWAKE_UI_CACHE.cls!==cls){b.classList.remove('on');b.classList.remove('onwarn');if(cls)b.classList.add(cls);AWAKE_UI_CACHE.cls=cls}
+ let t=awTitle();
+ if(AWAKE_UI_CACHE.title!==t){b.title=t;AWAKE_UI_CACHE.title=t}
 }
 function awApply(j){
  if(!j||!j.ok)return;
@@ -4497,7 +4500,10 @@ opAttach();
   }, 12000);
  }
  window.__usbToggle=usbAction;
+ var USB_UI_CACHE={cls:'',html:''};
+ function usbUiSet(cls,html){if(USB_UI_CACHE.cls!==cls||USBBAR.className!==cls){USBBAR.className=cls;USB_UI_CACHE.cls=cls}if(USB_UI_CACHE.html!==html||USBBAR.innerHTML!==html){USBBAR.innerHTML=html;USB_UI_CACHE.html=html}}
  function pollUsb(){
+  if(document.hidden){return;}
   fetch('/api/usb',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
    if(!j){return}
    if(j.wifi_url){lastWifiUrl=j.wifi_url;try{sessionStorage.setItem('cfm_wifi_url',lastWifiUrl)}catch(e){}}
@@ -4514,24 +4520,21 @@ opAttach();
    if(autoTarget!==null&&!j.switching){
     if(autoTarget===true&&j.enabled&&j.channel!=='usb'&&j.usb_url){
      autoTarget=null;
-     USBBAR.className='usbbar usb';
-     USBBAR.innerHTML='<div class="urow"><span class="ubadge">USB 已开启</span><b>正在跳转到 USB 有线高速地址…</b></div>';
+     usbUiSet('usbbar usb', '<div class="urow"><span class="ubadge">USB 已开启</span><b>正在跳转到 USB 有线高速地址…</b></div>');
      window.location.href=withQuery(j.usb_url);
      return;
     }
     if(autoTarget===false&&!j.enabled){
      autoTarget=null;
      if(j.channel==='usb'&&j.wifi_url){
-      USBBAR.className='usbbar ready';
-      USBBAR.innerHTML='<div class="urow"><span class="wbadge">USB 已关闭</span><b>USB 有线已关闭，正在切回 Wi-Fi 无线地址…</b></div>';
+      usbUiSet('usbbar ready', '<div class="urow"><span class="wbadge">USB 已关闭</span><b>USB 有线已关闭，正在切回 Wi-Fi 无线地址…</b></div>');
       window.location.href=withQuery(j.wifi_url);
       return;
      }
     }
    }
    if(j.switching){
-    USBBAR.className='usbbar ready';
-    USBBAR.innerHTML='<div class="urow"><span class="wbadge">USB 切换中</span><b>正在'+(j.target_on?'开启':'关闭')+' USB 有线连接…</b></div>';
+    usbUiSet('usbbar ready', '<div class="urow"><span class="wbadge">USB 切换中</span><b>正在'+(j.target_on?'开启':'关闭')+' USB 有线连接…</b></div>');
     return;
    }
    var sshIp = j.ssh_ip || j.usb_ip || '10.7.0.1';
@@ -4549,28 +4552,30 @@ opAttach();
      '<button class="sec" style="padding:2px 8px;font-size:12px" data-cp="'+esc(ip)+'" onclick="__copySsh(this)">复制地址</button>'+
      '<button class="sec" style="padding:2px 8px;font-size:12px" data-cp="'+esc(port)+'" onclick="__copySsh(this)">复制端口</button></div>';
    }
+   var __nextCls=null, __nextHtml=undefined;
    if(j.channel==='usb'){
     autoTarget=null;
-    USBBAR.className='usbbar usb';
-    USBBAR.innerHTML='<div class="urow"><span class="ubadge">⚡ USB 有线已连接</span><b>高速有线直连模式（免 Wi-Fi · 电脑端零程序）</b></div>'+
+    __nextCls='usbbar usb';
+    __nextHtml='<div class="urow"><span class="ubadge">⚡ USB 有线已连接</span><b>高速有线直连模式（免 Wi-Fi · 电脑端零程序）</b></div>'+
      '<div style="margin-top:6px;font-size:13px">当前正通过 USB 数据线访问，无线与有线双轨并行。Wi-Fi 备用地址：'+wifiLink+
      ' &nbsp;<button class="sec" onclick="__usbToggle(false)" title="关闭 USB 有线并自动切回 Wi-Fi 无线地址">关闭 USB（切回 Wi-Fi）</button></div>'+
      sshLine(sshIp, 'USB 有线');
    }else if(j.enabled){
-    USBBAR.className='usbbar ready';
-    USBBAR.innerHTML='<div class="urow"><span class="wbadge">📶 Wi-Fi 无线连接</span><b>USB 有线已就绪（双轨同时在线）</b>'+
+    __nextCls='usbbar ready';
+    __nextHtml='<div class="urow"><span class="wbadge">📶 Wi-Fi 无线连接</span><b>USB 有线已就绪（双轨同时在线）</b>'+
      '<a class="ubtn" href="'+esc(withQuery(j.usb_url))+'">⚡ 一键切到 USB 有线高速通道</a>'+
      '<button class="sec" onclick="__usbToggle(false)">关闭 USB</button></div>'+
      '<div style="margin-top:6px;font-size:12px;opacity:.85">当前地址走无线；点上方按钮走数据线直连（免 Wi-Fi，实测比 Wi-Fi 快约 6 倍）。有线地址：'+esc(j.usb_url)+'</div>'+
      sshLine(sshIp, 'USB 有线');
    }else{
     autoTarget=null;
-    USBBAR.className='usbbar off';
-    USBBAR.innerHTML='<div class="urow"><span class="wbadge">📶 Wi-Fi 无线连接</span><b>USB 有线未开启</b>'+
+    __nextCls='usbbar off';
+    __nextHtml='<div class="urow"><span class="wbadge">📶 Wi-Fi 无线连接</span><b>USB 有线未开启</b>'+
      '<button onclick="__usbToggle(true)">开启 USB 有线直连</button></div>'+
      '<div style="margin-top:6px;font-size:12px;opacity:.85">开启后无需在电脑上运行任何 BAT/程序，浏览器直接访问有线地址即可高速传文件（掌机 CFM 菜单按 X 键或点下屏触屏也可开关）。</div>'+
      sshLine(wifiIp, 'Wi-Fi 无线');
    }
+   usbUiSet(__nextCls||USBBAR.className,__nextHtml!==undefined?__nextHtml:USBBAR.innerHTML);
   }).catch(function(){});
  }
  window.__copySsh = function(btn){
@@ -4589,6 +4594,7 @@ opAttach();
  };
  pollUsb();
  setInterval(pollUsb,2500);
+ document.addEventListener('visibilitychange',function(){if(!document.hidden)pollUsb()});
 })();
 </script></body></html>"""
 
@@ -5536,6 +5542,1001 @@ def _awake_status():
         return _awake_view()
 
 
+# ===== BananaDeck 三方兼容桥（内嵌本地服务 + 网页副屏 API） =====
+# 内联自包含代码块：CFM 与 BFM 同一份逻辑，不新增文件、不开新端口（复用本服务 HTTP 端口）。
+# 优先级：电脑 exe > CFM 内嵌 > BFM 内嵌（优先级仲裁在掌机端 net.cpp 执行）。
+import os as _bd_os
+import json as _bd_json
+import time as _bd_time
+import socket as _bd_socket
+import ssl as _bd_ssl
+import tempfile as _bd_tmp
+import threading as _bd_th
+
+_BD_KIND = "cfm"
+_BD_LABEL = "CFM"
+_BD_CFG = {"port": 8081, "started": False}
+_BD_CLI_LOCK = _bd_th.Lock()
+_BD_CLIENTS = {}          # conn -> send_lock
+_BD_STATE_LOCK = _bd_th.Lock()
+_BD_SAMPLE = {"ts": 0.0, "val": None, "cpu": None, "net": None, "zones": None}
+_BD_SENT_SEQ = {"id": 0, "mtime": 0.0}
+_BD_TMPDIR = "/tmp" if _bd_os.path.isdir("/tmp") else _bd_tmp.gettempdir()
+_BD_BUS_PATH = _bd_os.path.join(_BD_TMPDIR, "bananadeck_bus.json")
+_BD_LOCK_PATH = _bd_os.path.join(_BD_TMPDIR, "bananadeck_bus.lock")
+
+
+def _bd_inst_dir():
+    for p in ("/data/store/apps/bananadeck", "/data/BananaDeck", "/data/roms/BananaDeck"):
+        if _bd_os.path.isdir(p) and (_bd_os.path.isfile(p + "/launch.sh") or _bd_os.path.isfile(p + "/bin/bananadeck")):
+            return p
+    return "/data/store/apps/bananadeck" if _bd_os.path.isdir("/data/store/apps/bananadeck") else "/data/BananaDeck"
+
+
+def _bd_token():
+    t = _bd_os.environ.get("BANANADECK_TOKEN", "")
+    if t:
+        return t.strip()
+    for p in (_bd_os.path.join(_bd_inst_dir(), "token.txt"), "/data/BananaDeck/token.txt"):
+        try:
+            if _bd_os.path.isfile(p):
+                return open(p, encoding="utf-8").read().strip()
+        except Exception:
+            pass
+    return ""
+
+
+def _bd_bus_default():
+    return {"seq": 0, "unread": {"qq": 0, "discord": 0}, "notifies": []}
+
+
+def _bd_bus_load():
+    try:
+        d = _bd_json.loads(open(_BD_BUS_PATH, encoding="utf-8").read())
+        if not isinstance(d, dict) or not isinstance(d.get("notifies"), list):
+            return _bd_bus_default()
+        u = d.get("unread") if isinstance(d.get("unread"), dict) else {}
+        d["unread"] = {"qq": int(u.get("qq", 0) or 0), "discord": int(u.get("discord", 0) or 0)}
+        d["seq"] = int(d.get("seq", 0) or 0)
+        return d
+    except Exception:
+        return _bd_bus_default()
+
+
+def _bd_bus_save(d):
+    tmp = "%s.tmp.%d" % (_BD_BUS_PATH, _bd_os.getpid())
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(_bd_json.dumps(d, ensure_ascii=False))
+    _bd_os.replace(tmp, _BD_BUS_PATH)
+
+
+class _bd_bus_guard:
+    def __enter__(self):
+        self.f = None
+        try:
+            import fcntl
+            self.f = open(_BD_LOCK_PATH, "a+")
+            fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        except Exception:
+            self.f = None
+        return self
+
+    def __exit__(self, *a):
+        if self.f:
+            try:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+            except Exception:
+                pass
+            try:
+                self.f.close()
+            except Exception:
+                pass
+
+
+def _bd_clean_notify_obj(n):
+    return {
+        "t": "notify",
+        "id": int(n.get("id", 0)),
+        "app": str(n.get("app", "other")) if n.get("app") in ("qq", "discord") else "other",
+        "title": str(n.get("title", ""))[:80],
+        "body": str(n.get("body", ""))[:240],
+        "ts": float(n.get("ts", _bd_time.time())),
+    }
+
+
+def _bd_push_local(app, title, body):
+    app = app if app in ("qq", "discord") else "other"
+    title = (str(title or "").strip() or ("消息" if app == "other" else app.upper()))[:80]
+    body = str(body or "").strip()[:240]
+    with _bd_bus_guard():
+        d = _bd_bus_load()
+        d["seq"] = int(d.get("seq", 0)) + 1
+        item = {"id": d["seq"], "app": app, "title": title, "body": body, "ts": _bd_time.time()}
+        d["notifies"] = ([item] + d["notifies"])[:12]
+        if app in ("qq", "discord"):
+            d["unread"][app] = min(99, d["unread"].get(app, 0) + 1)
+        _bd_bus_save(d)
+    return item
+
+
+def _bd_clear_local():
+    with _bd_bus_guard():
+        d = _bd_bus_load()
+        d["unread"] = {"qq": 0, "discord": 0}
+        d["notifies"] = []
+        _bd_bus_save(d)
+
+
+def _bd_send_one(conn, lock, obj):
+    line = (_bd_json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+    try:
+        with lock:
+            conn.sendall(line)
+        return True
+    except Exception:
+        with _BD_CLI_LOCK:
+            _BD_CLIENTS.pop(conn, None)
+        return False
+
+
+def _bd_send_all(obj):
+    with _BD_CLI_LOCK:
+        items = list(_BD_CLIENTS.items())
+    for conn, lock in items:
+        _bd_send_one(conn, lock, obj)
+
+
+def _bd_thermal_paths():
+    if _BD_SAMPLE.get("zones") is not None:
+        return _BD_SAMPLE["zones"]
+    cpu_p = gpu_p = None
+    try:
+        import glob as _g
+        for z in sorted(_g.glob("/sys/class/thermal/thermal_zone*")):
+            tp = z + "/type"
+            if not _bd_os.path.isfile(tp):
+                continue
+            t = open(tp).read().strip().lower()
+            if not cpu_p and "cpu" in t:
+                cpu_p = z + "/temp"
+            if not gpu_p and "gpu" in t:
+                gpu_p = z + "/temp"
+    except Exception:
+        pass
+    _BD_SAMPLE["zones"] = (cpu_p, gpu_p)
+    return _BD_SAMPLE["zones"]
+
+
+def _bd_temp(path):
+    try:
+        v = float(open(path).read().strip()) / 1000.0
+        return round(v, 1) if 0 < v < 120 else None
+    except Exception:
+        return None
+
+
+def _bd_sample_local():
+    now = _bd_time.time()
+    with _BD_STATE_LOCK:
+        if _BD_SAMPLE["val"] is not None and now - _BD_SAMPLE["ts"] < 0.8:
+            return _BD_SAMPLE["val"]
+        cpu = {"pct": 0.0, "cores": [], "temp": None, "freq": None, "name": "RK3568"}
+        try:
+            lines = open("/proc/stat").read().splitlines()
+            cur = []
+            for ln in lines:
+                if ln.startswith("cpu"):
+                    parts = ln.split()
+                    vals = [int(x) for x in parts[1:8]]
+                    idle = vals[3] + vals[4]
+                    total = sum(vals)
+                    cur.append((parts[0], total, idle))
+                elif not ln.startswith("cpu"):
+                    break
+            prev = _BD_SAMPLE["cpu"]
+            cores_pct = []
+            overall = 0.0
+            if prev and len(prev) == len(cur) and len(cur) > 1:
+                dt0 = cur[0][1] - prev[0][1]
+                di0 = cur[0][2] - prev[0][2]
+                overall = 100.0 * (dt0 - di0) / dt0 if dt0 > 0 else 0.0
+                for k in range(1, len(cur)):
+                    dt = cur[k][1] - prev[k][1]
+                    di = cur[k][2] - prev[k][2]
+                    cores_pct.append(round(100.0 * (dt - di) / dt, 1) if dt > 0 else 0.0)
+            else:
+                cores_pct = [0.0] * max(0, len(cur) - 1)
+            _BD_SAMPLE["cpu"] = cur
+            cpu["pct"] = round(max(0.0, min(100.0, overall)), 1)
+            cpu["cores"] = cores_pct
+            cpu_p, gpu_p = _bd_thermal_paths()
+            cpu["temp"] = _bd_temp(cpu_p) if cpu_p else None
+            try:
+                khz = int(open("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").read().strip())
+                if khz > 0:
+                    cpu["freq"] = round(khz / 1000000.0, 2)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+        mem = {"pct": 0.0, "used": 0, "total": 0}
+        try:
+            kv = {}
+            for ln in open("/proc/meminfo"):
+                sp = ln.split()
+                if sp:
+                    kv[sp[0].rstrip(":")] = int(sp[1])
+            tot = kv.get("MemTotal", 0) * 1024
+            avail = kv.get("MemAvailable", kv.get("MemFree", 0)) * 1024
+            used = max(0, tot - avail)
+            mem = {"pct": round(100.0 * used / tot, 1) if tot else 0.0, "used": used, "total": tot}
+        except Exception:
+            pass
+
+        net = {"down": 0, "up": 0}
+        try:
+            now_b = 0.0
+            r = s = 0
+            for ln in open("/proc/net/dev"):
+                if ":" not in ln:
+                    continue
+                name, rest = ln.split(":", 1)
+                if name.strip() == "lo":
+                    continue
+                cols = rest.split()
+                r += int(cols[0])
+                s += int(cols[8])
+            now_b = _bd_time.time()
+            prev_net = _BD_SAMPLE["net"]
+            if prev_net:
+                dt = max(0.05, now_b - prev_net[0])
+                net = {"down": max(0, int((r - prev_net[1]) / dt)), "up": max(0, int((s - prev_net[2]) / dt))}
+            _BD_SAMPLE["net"] = (now_b, r, s)
+        except Exception:
+            pass
+
+        cpu_p, gpu_p = _bd_thermal_paths()
+        gpu_temp = _bd_temp(gpu_p) if gpu_p else None
+        gpu = {"name": "Mali-G52"}
+        if gpu_temp is not None:
+            gpu["temp"] = gpu_temp
+
+        uptime = 0
+        try:
+            uptime = int(float(open("/proc/uptime").read().split()[0]))
+        except Exception:
+            pass
+
+        st = {
+            "cpu": cpu, "mem": mem, "gpu": gpu, "net": net,
+            "sys": {
+                "host": _BD_LABEL + " Local",
+                "os": "BananaOS",
+                "fg": "本机内嵌模式 · 开电脑exe自动切回" if _BD_KIND == "cfm" else "Local mode · auto-switch to PC exe",
+                "uptime": uptime,
+            },
+        }
+        _BD_SAMPLE["ts"] = now
+        _BD_SAMPLE["val"] = st
+        return st
+
+
+def _bd_full_state():
+    bus = _bd_bus_load()
+    st = _bd_sample_local()
+    return {
+        "t": "state",
+        "ts": _bd_time.time(),
+        "cpu": st["cpu"], "mem": st["mem"], "gpu": st["gpu"], "net": st["net"], "sys": st["sys"],
+        "apps": dict(bus["unread"]),
+        "notifies": bus["notifies"][:8],
+    }
+
+
+def _bd_broadcast_loop():
+    while True:
+        try:
+            try:
+                mt = _bd_os.path.getmtime(_BD_BUS_PATH)
+            except Exception:
+                mt = 0.0
+            if mt != _BD_SENT_SEQ["mtime"]:
+                _BD_SENT_SEQ["mtime"] = mt
+                bus = _bd_bus_load()
+                new_items = [n for n in bus["notifies"] if int(n.get("id", 0)) > _BD_SENT_SEQ["id"]]
+                new_items.sort(key=lambda n: int(n.get("id", 0)))
+                for n in new_items[-10:]:
+                    _BD_SENT_SEQ["id"] = max(_BD_SENT_SEQ["id"], int(n.get("id", 0)))
+                    _bd_send_all(_bd_clean_notify_obj(n))
+                bus2 = _bd_bus_load()
+                if bus2["notifies"]:
+                    _BD_SENT_SEQ["id"] = max(_BD_SENT_SEQ["id"], max(int(n.get("id", 0)) for n in bus2["notifies"]))
+                _bd_send_all(_bd_full_state())
+            else:
+                _bd_send_all(_bd_full_state())
+        except Exception:
+            pass
+        _bd_time.sleep(1.0)
+
+
+def _bd_sniff_and_serve(conn):
+    """每个普通连接只调用一次：首字节是 '{' 则作为 BananaDeck TCP 会话处理，返回 True；否则交给 HTTP。"""
+    if isinstance(conn, _bd_ssl.SSLSocket):
+        return False
+    data = conn.recv(1, _bd_socket.MSG_PEEK)
+    if not data or data != b"{":
+        return False
+    _bd_ensure_started()
+    f = None
+    try:
+        conn.settimeout(15.0)
+        f = conn.makefile("rb")
+        line = f.readline(262144)
+        try:
+            msg = _bd_json.loads(line.decode("utf-8", "replace")) if line else {}
+        except Exception:
+            msg = {}
+        if not isinstance(msg, dict) or msg.get("t") != "hello":
+            return True
+        tok = _bd_token()
+        if tok and str(msg.get("token", "")) != tok:
+            _bd_send_one(conn, _bd_th.Lock(), {"t": "denied", "why": "token"})
+            return True
+        lock = _bd_th.Lock()
+        _bd_send_one(conn, lock, {
+            "t": "welcome", "proto": 1,
+            "name": _BD_LABEL + " Local", "ver": _BD_KIND + "-" + str(APP_VERSION),
+        })
+        with _BD_CLI_LOCK:
+            _BD_CLIENTS[conn] = lock
+        _bd_send_one(conn, lock, _bd_full_state())
+        # 会话主循环使用阻塞读（客户端断开 readline 立即返回 b''，超时重读不会触发 makefile 异常）
+        conn.settimeout(None)
+        while True:
+            ln = f.readline(262144)
+            if not ln:
+                break
+            try:
+                m = _bd_json.loads(ln.decode("utf-8", "replace"))
+            except Exception:
+                continue
+            if not isinstance(m, dict):
+                continue
+            mt = m.get("t")
+            if mt == "ping":
+                _bd_send_one(conn, lock, {"t": "pong", "ts": m.get("ts", _bd_time.time())})
+            elif mt == "cmd":
+                op = m.get("op")
+                if op == "clear_notify":
+                    _bd_clear_local()
+                    _bd_send_all(_bd_full_state())
+                elif op == "demo_notify":
+                    _bd_push_local(m.get("app") or "qq", m.get("title") or "测试消息",
+                                   m.get("body") or "这是来自 %s 内嵌服务的演示通知" % _BD_LABEL)
+                elif op == "push_notify":
+                    _bd_push_local(m.get("app") or "other", m.get("title") or "消息", m.get("body") or "")
+    except Exception:
+        pass
+    finally:
+        with _BD_CLI_LOCK:
+            _BD_CLIENTS.pop(conn, None)
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return True
+
+
+def _bd_proc_tcp():
+    rows = []
+    for fn in ("/proc/net/tcp",):
+        try:
+            for ln in open(fn).read().splitlines()[1:]:
+                parts = ln.split()
+                if len(parts) < 10 or parts[3] != "01":
+                    continue
+                la, ra = parts[1], parts[2]
+                lip_h, lp_s = la.split(":")
+                rip_h, rp_s = ra.split(":")
+                lp, rp = int(lp_s, 16), int(rp_s, 16)
+                rip = ".".join(str(int(rip_h[i:i + 2], 16)) for i in (6, 4, 2, 0))
+                inode = parts[9]
+                rows.append((rip, rp, lp, inode))
+        except Exception:
+            pass
+    return rows
+
+
+def _bd_running_info():
+    rows = _bd_proc_tcp()
+    by_inode = {}
+    for rip, rp, lp, ino in rows:
+        by_inode.setdefault(ino, (rip, rp, lp))
+    pids, sources = [], set()
+    for name in _bd_os.listdir("/proc") if _bd_os.path.isdir("/proc") else []:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        try:
+            raw = open("/proc/%d/cmdline" % pid, "rb").read().decode("utf-8", "replace").split("\x00")
+            if not raw or not any(a.endswith("/bin/bananadeck") or a.endswith("bin/bananadeck") for a in raw[:2]):
+                continue
+            is_probe = "--probe" in raw
+            if is_probe:
+                continue
+            pids.append(pid)
+            inodes = []
+            for fd in _bd_os.listdir("/proc/%d/fd" % pid):
+                try:
+                    lnk = _bd_os.readlink("/proc/%d/fd/%s" % (pid, fd))
+                    if lnk.startswith("socket:[") and lnk.endswith("]"):
+                        inodes.append(lnk[8:-1])
+                except Exception:
+                    pass
+            for ino in inodes:
+                t = by_inode.get(ino)
+                if not t:
+                    continue
+                rip, rp, lp = t
+                if rp == 47821 and rip != "127.0.0.1":
+                    sources.add("exe")
+                elif rip == "127.0.0.1" and rp in (8081, 8080):
+                    sources.add("cfm" if rp == 8081 else "bfm")
+        except Exception:
+            pass
+    if "exe" in sources:
+        active = "exe"
+    elif "cfm" in sources:
+        active = "cfm"
+    elif "bfm" in sources:
+        active = "bfm"
+    elif pids:
+        active = "connecting"
+    else:
+        active = "stopped"
+    return pids, active
+
+
+def _bd_themes():
+    out = [
+        {"id": "pink", "zh": "粉色", "en": "Pink"},
+        {"id": "blue", "zh": "蓝色", "en": "Blue"},
+        {"id": "black", "zh": "黑色", "en": "Black"},
+    ]
+    seen = {t["id"] for t in out}
+    tdir = _bd_os.path.join(_bd_inst_dir(), "themes")
+    try:
+        for d in sorted(_bd_os.listdir(tdir)):
+            if d.startswith("_") or d in seen:
+                continue
+            tj = _bd_os.path.join(tdir, d, "theme.json")
+            if not _bd_os.path.isfile(tj):
+                continue
+            try:
+                j = _bd_json.loads(open(tj, encoding="utf-8").read())
+                tid = str(j.get("id") or d)
+                raw_nm = j.get("name")
+                if isinstance(raw_nm, dict):
+                    zh = str(raw_nm.get("zh") or j.get("name_zh") or tid)
+                    en = str(raw_nm.get("en") or j.get("name_en") or zh)
+                elif isinstance(raw_nm, str) and raw_nm.strip():
+                    zh = raw_nm.strip()
+                    en = zh
+                else:
+                    zh = str(j.get("name_zh") or tid)
+                    en = str(j.get("name_en") or zh)
+                out.append({"id": tid, "zh": zh, "en": en})
+                seen.add(tid)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    cur = "pink"
+    try:
+        tp = _bd_os.path.join(_bd_inst_dir(), "theme.txt")
+        if _bd_os.path.isfile(tp):
+            cur = open(tp, encoding="utf-8").read().strip() or "pink"
+    except Exception:
+        pass
+    return out, cur
+
+
+def _bd_status():
+    pids, active = _bd_running_info()
+    themes, cur_theme = _bd_themes()
+    bus = _bd_bus_load()
+    with _BD_CLI_LOCK:
+        cli_n = len(_BD_CLIENTS)
+    loc = _bd_sample_local()
+    pc_st = None
+    pc_via = ""
+    if active == "exe":
+        pc_st = _bd_fetch_pc_state()
+        if pc_st:
+            pc_via = "exe"
+    return {
+        "ok": True, "this_app": _BD_LABEL, "this_kind": _BD_KIND, "this_port": _BD_CFG["port"],
+        "priority": "PC exe > CFM > BFM",
+        "running": bool(pids), "pids": pids, "active": active,
+        "local_clients": cli_n,
+        "local": loc, "pc": pc_st, "pc_via": pc_via, "unread": bus["unread"], "notifies": bus["notifies"][:6],
+        "themes": themes, "theme": cur_theme,
+        "url": "https://github.com/acggxx/BananaDeck/releases/",
+    }
+
+
+_BD_PC_CACHE = {"ts": 0.0, "data": None}
+
+
+def _bd_fetch_pc_state():
+    now = _bd_time.time()
+    if now - _BD_PC_CACHE["ts"] < 2.0 and _BD_PC_CACHE["data"]:
+        return _BD_PC_CACHE["data"]
+    addr = _bd_find_exe_addr()
+    if not addr:
+        return None
+    s = None
+    f = None
+    try:
+        s = _bd_socket.create_connection(addr, timeout=1.5)
+        s.settimeout(1.5)
+        f = s.makefile("rb")
+        s.sendall((_bd_json.dumps({"t": "hello", "proto": 1, "device": _BD_LABEL + "-Panel", "token": _bd_token()}) + "\n").encode("utf-8"))
+        for _ in range(8):
+            ln = f.readline(524288)
+            if not ln:
+                break
+            try:
+                j = _bd_json.loads(ln.decode("utf-8", "replace"))
+            except Exception:
+                continue
+            if j.get("t") == "state" and isinstance(j.get("cpu"), dict):
+                st = {k: j.get(k) for k in ("cpu", "mem", "gpu", "net", "sys", "batt") if k in j}
+                _BD_PC_CACHE["ts"] = now
+                _BD_PC_CACHE["data"] = st
+                return st
+    except Exception:
+        pass
+    finally:
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
+        try:
+            if s:
+                s.close()
+        except Exception:
+            pass
+    return _BD_PC_CACHE["data"]
+
+
+def _bd_find_exe_addr():
+    # 掌机当前若正与 PC exe 保持 TCP 47821 连接，直接转发给那台 PC exe。
+    for rip, rp, lp, ino in _bd_proc_tcp():
+        if rp == 47821 and rip != "127.0.0.1":
+            return (rip, 47821)
+    return None
+
+
+def _bd_forward_to_exe(app, title, body):
+    addr = _bd_find_exe_addr()
+    if not addr:
+        return False
+    s = None
+    f = None
+    try:
+        s = _bd_socket.create_connection(addr, timeout=2.5)
+        s.settimeout(2.5)
+        f = s.makefile("rb")
+        s.sendall((_bd_json.dumps({"t": "hello", "proto": 1, "device": _BD_LABEL + "-Web", "token": _bd_token()}) + "\n").encode("utf-8"))
+        for _ in range(3):
+            ln = f.readline(262144)
+            if not ln:
+                return False
+            try:
+                j = _bd_json.loads(ln.decode("utf-8", "replace"))
+                if j.get("t") == "welcome":
+                    break
+            except Exception:
+                pass
+        cmd = {"t": "cmd", "op": "push_notify", "app": app, "title": title, "body": body}
+        s.sendall((_bd_json.dumps(cmd, ensure_ascii=False) + "\n").encode("utf-8"))
+        _bd_time.sleep(0.1)
+        return True
+    except Exception:
+        return False
+    finally:
+        try:
+            if f:
+                f.close()
+        except Exception:
+            pass
+        try:
+            if s:
+                s.close()
+        except Exception:
+            pass
+
+
+def _bd_api(self, u, q, method):
+    _bd_ensure_started()
+    path = u.path
+    if method == "POST" and path == "/api/bananadeck/push":
+        app = str((q.get("app") or ["other"])[0])
+        title = str((q.get("title") or [""])[0]).strip()
+        body = str((q.get("body") or [""])[0]).strip()
+        if not title and not body:
+            return self._json({"ok": False, "err": "empty"})
+        forwarded = _bd_forward_to_exe(app, title, body)
+        item = None
+        if not forwarded:
+            item = _bd_push_local(app, title, body)
+        return self._json({"ok": True, "forwarded_exe": forwarded, "item": item})
+    if path == "/api/bananadeck/status":
+        return self._json(_bd_status())
+    if path == "/api/bananadeck/theme":
+        name = str((q.get("name") or [""])[0]).strip()
+        if method == "POST" and name:
+            themes, _ = _bd_themes()
+            valid = {t["id"] for t in themes}
+            if name not in valid:
+                return self._json({"ok": False, "err": "unknown_theme"})
+            tp = _bd_os.path.join(_bd_inst_dir(), "theme.txt")
+            try:
+                tmp = tp + ".tmp.%d" % _bd_os.getpid()
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(name + "\n")
+                _bd_os.replace(tmp, tp)
+            except Exception as e:
+                return self._json({"ok": False, "err": str(e)})
+            return self._json({"ok": True, "theme": name})
+        themes, cur_theme = _bd_themes()
+        return self._json({"ok": True, "themes": themes, "theme": cur_theme})
+    return None
+
+
+def _bd_bridge_start():
+    # --daemon 模式下模块先在父进程 import 再 fork 出工作子进程：
+    # 广播线程必须按「实际进程 PID」惰性启动，确保在每个工作进程内都有独立线程。
+    me = _bd_os.getpid()
+    if _BD_CFG.get("pid") == me and _BD_CFG.get("started"):
+        return
+    _BD_CFG["pid"] = me
+    _BD_CFG["started"] = True
+    try:
+        bus = _bd_bus_load()
+        if bus["notifies"]:
+            _BD_SENT_SEQ["id"] = max(int(n.get("id", 0)) for n in bus["notifies"])
+        _BD_SENT_SEQ["mtime"] = _bd_os.path.getmtime(_BD_BUS_PATH)
+    except Exception:
+        pass
+    _bd_sample_local()
+    t = _bd_th.Thread(target=_bd_broadcast_loop, daemon=True)
+    t.start()
+
+
+def _bd_ensure_started():
+    _bd_bridge_start()
+
+
+# ---------- 子页面顶栏统一：与文件管理页同布局（版本号 / 防休眠 / 智能调速 / BananaDeck / 深色 / 语言） ----------
+def _bd_unify_subpage_html(text, tab, root_key):
+    try:
+        if 'class="hver"' in text and 'id="ap"' in text:
+            return text
+        m = re.search(r"<header>.*?</header>", TPL_ZH, re.S)
+        if not m:
+            return text
+        hdr = m.group(0)
+        rq = urllib.parse.quote(root_key)
+        home_u = "/?root=%s" % rq
+        lib_u = "/library?root=%s" % rq
+        store_u = "/store?root=%s" % rq
+        theme_u = "/themes?root=%s" % rq
+        hdr = (hdr.replace("@@VERSION@@", APP_VERSION)
+                  .replace("@@LANGSW@@", "")
+                  .replace("@@LIBLINK@@", lib_u)
+                  .replace("@@STORELINK@@", store_u)
+                  .replace("@@THEMELINK@@", theme_u))
+        hdr = hdr.replace('<span class="libtag">📁 文件管理</span>',
+                          '<a class="root" href="%s" title="文件管理">📁 文件管理</a>' % home_u, 1)
+        tab_u = {"lib": lib_u, "store": store_u, "theme": theme_u}.get(tab)
+        if tab_u:
+            hdr, _n = re.subn(r'<a class="root" href="%s"[^>]*>(.*?)</a>' % re.escape(tab_u),
+                              lambda mm: '<span class="libtag">%s</span>' % mm.group(1), hdr, count=1)
+        elif tab == "media":
+            hdr = hdr.replace("</nav>", '<span class="libtag">🖼 素材刮削</span></nav>', 1)
+
+        extra_css = ('<style>header nav.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}'
+                     'header nav.tabs .root,header nav.tabs .libtag{flex:0 0 auto;padding:5px 10px;font-size:13px;border-radius:5px;white-space:nowrap}'
+                     'header .hver{color:#8ea3b8;font-size:12px;white-space:nowrap;padding:0 4px;user-select:none;letter-spacing:.2px}'
+                     'html.dark header .hver{color:#8b9aab}</style>')
+
+        is_en = False
+        try:
+            is_en = (cur_lang() == "en")
+        except Exception:
+            is_en = False
+        ap_js = ("<script>(function(){window.BD_EN=" + ("true" if is_en else "false") + ";"
+                 "var AP_ON=true,AP_INFLIGHT=false;"
+                 "function apRender(){var b=document.getElementById('ap');if(!b)return;"
+                 "b.textContent=window.BD_EN?'\\u26a1 Smart Pace: '+(AP_ON?'On':'Off'):'\\u26a1 \\u667a\\u80fd\\u8c03\\u901f\\uff1a'+(AP_ON?'\\u5f00':'\\u5173');"
+                 "var _c=AP_ON?'wk on':'wk';if(b.className!==_c)b.className=_c;}"
+                 "window.adaptToggle=function(){if(AP_INFLIGHT)return;AP_INFLIGHT=true;var nxt=AP_ON?0:1;"
+                 "fetch('/api/adapt?on='+nxt,{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){"
+                 "AP_INFLIGHT=false;if(j&&typeof j.enabled==='boolean'){AP_ON=j.enabled;}apRender();}).catch(function(){AP_INFLIGHT=false;});};"
+                 "apRender();fetch('/api/adapt',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){"
+                 "if(j&&typeof j.enabled==='boolean'){AP_ON=j.enabled;apRender();}}).catch(function(){});})();</script>")
+        inj_js = ap_js + _BD_INIT_WEB
+
+        new_text, cnt = re.subn(r"<header>.*?</header>", lambda _m: hdr, text, count=1, flags=re.S)
+        if cnt != 1:
+            return text
+        if "</head>" in new_text:
+            new_text = new_text.replace("</head>", extra_css + "</head>", 1)
+        if "</body>" in new_text:
+            new_text = new_text.replace("</body>", inj_js + "</body>", 1)
+        else:
+            new_text += inj_js
+        return new_text
+    except Exception:
+        return text
+
+
+
+_BD_INIT_WEB = r"""<script>
+(function(){
+if (typeof window.BD_WEB_INIT !== 'undefined') return;
+window.BD_WEB_INIT = true;
+var BD_ST = {timer:null, app:'qq', themeBusy:false, themeEdited:false, themesKey:'', nkey:''};
+function isEn(){ return (typeof window.BD_EN === 'boolean') ? window.BD_EN : ((typeof AP_EN !== 'undefined') && !!AP_EN); }
+function T(z, e){ return isEn() ? e : z; }
+function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function closeBd(){
+  if(BD_ST.timer){ clearInterval(BD_ST.timer); BD_ST.timer=null; }
+  var m=document.getElementById('bdMask'); if(m && m.parentNode) m.parentNode.removeChild(m);
+  window.removeEventListener('keydown', bdKey);
+}
+function bdKey(e){ if(e.key==='Escape') closeBd(); }
+function cardStyle(){
+  var dark=document.documentElement.classList.contains('dark');
+  return 'background:'+(dark?'#151c25':'#f6f9fc')+';border:1px solid '+(dark?'#2c3848':'#e1e8f0')+';border-radius:10px;padding:10px 12px;margin-bottom:10px';
+}
+function boxStyle(dark){
+  return 'background:'+(dark?'#1d2633':'#fff')+';border-radius:8px;padding:6px 8px;text-align:center';
+}
+function inputStyle(dark){
+  return 'width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid '+(dark?'#33404e':'#cfd8e3')+';background:'+(dark?'#1b232e':'#fff')+';color:inherit;font-size:13px';
+}
+function bdFetchStatus(){
+  fetch('/api/bananadeck/status',{cache:'no-store',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(j){
+    if(!j || !j.ok) return;
+    updateBdView(j);
+  }).catch(function(){});
+}
+function buildBdSkeleton(){
+  var dark=document.documentElement.classList.contains('dark');
+  var body=document.getElementById('bdBody'); if(!body) return;
+  body.innerHTML =
+    '<div id="bdSrcBanner" style="border-left:4px solid #666;padding:4px 10px;margin-bottom:10px;font-weight:600;font-size:13.5px">'+esc(T('加载中…','Loading…'))+'</div>'
+    +'<div style="font-size:12px;opacity:.78;line-height:1.55;margin-bottom:10px">'
+    +esc(T('优先级：电脑 exe ＞ CFM ＞ BFM。未开电脑 exe 时掌机自动使用本机 CFM/BFM 内嵌服务；电脑 exe 一上线几秒内自动切回电脑数据。',
+           'Priority: PC exe > CFM > BFM. Without exe, handheld uses local CFM/BFM automatically; once exe comes online it switches back within seconds.'))+'</div>'
+    +'<div id="bdTip" style="display:none;font-size:12px;opacity:.85;margin-bottom:10px;color:#c96a12">'
+    +esc(T('提示：在掌机 Ports 栏或商店入口打开 BananaDeck，即可自动连上内嵌服务。','Tip: open BananaDeck from the handheld Ports list or Store to connect to the local embedded service.'))+'</div>'
+    +'<div id="bdExeHint" style="display:none;font-size:12px;line-height:1.55;background:rgba(58,123,213,.1);border:1px solid rgba(58,123,213,.28);border-radius:8px;padding:8px 10px;margin-bottom:10px"></div>'
+    +'<div style="'+cardStyle()+'"><div id="bdStatFrom" style="font-size:12px;font-weight:600;opacity:.85;margin-bottom:6px"></div>'
+    +'<div style="display:flex;flex-wrap:wrap;gap:8px">'
+    +'<div style="flex:1 1 28%;min-width:92px;'+boxStyle(dark)+'"><div style="font-size:11px;opacity:.7">'+esc(T('CPU 占用','CPU'))+'</div><div id="bdStatCpu" style="font-size:15px;font-weight:700;margin-top:2px">--</div></div>'
+    +'<div style="flex:1 1 28%;min-width:92px;'+boxStyle(dark)+'"><div style="font-size:11px;opacity:.7">'+esc(T('CPU 温度','CPU Temp'))+'</div><div id="bdStatTemp" style="font-size:15px;font-weight:700;margin-top:2px">--</div></div>'
+    +'<div style="flex:1 1 28%;min-width:92px;'+boxStyle(dark)+'"><div style="font-size:11px;opacity:.7">'+esc(T('内存占用','Memory'))+'</div><div id="bdStatMem" style="font-size:15px;font-weight:700;margin-top:2px">--</div></div>'
+    +'<div style="flex:1 1 28%;min-width:92px;'+boxStyle(dark)+'"><div style="font-size:11px;opacity:.7">'+esc(T('网络下行','Download'))+'</div><div id="bdStatNet" style="font-size:15px;font-weight:700;margin-top:2px">--</div></div>'
+    +'<div style="flex:1 1 28%;min-width:92px;'+boxStyle(dark)+'"><div style="font-size:11px;opacity:.7">GPU '+esc(T('温度','Temp'))+'</div><div id="bdStatGpu" style="font-size:15px;font-weight:700;margin-top:2px">--</div></div>'
+    +'</div>'
+    +'<div id="bdLocalSub" style="display:none;font-size:11.5px;opacity:.75;margin-top:8px"></div></div>'
+    +'<div style="'+cardStyle()+'"><div style="font-size:14px;font-weight:700;margin-bottom:8px">'+esc(T('📨 推送消息到掌机上屏','📨 Push message to handheld top screen'))+'</div>'
+    +'<div id="bdAppBtns" style="display:flex;gap:8px;margin-bottom:8px"></div>'
+    +'<input id="bdTitle" type="text" maxlength="80" placeholder="'+esc(T('标题（可选）','Title (optional)'))+'" style="'+inputStyle(dark)+';margin-bottom:6px">'
+    +'<textarea id="bdBodyTxt" rows="2" maxlength="240" placeholder="'+esc(T('输入要显示在掌机上屏的文字…','Text to show on the handheld top screen…'))+'" style="'+inputStyle(dark)+';margin-bottom:8px;resize:vertical"></textarea>'
+    +'<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">'
+    +'<button type="button" id="bdSendBtn" style="min-height:38px;padding:0 16px;border-radius:8px;border:none;background:#3a7bd5;color:#fff;font-weight:600;cursor:pointer">'+esc(T('发送到掌机','Send to handheld'))+'</button>'
+    +'<button type="button" id="bdDemoBtn" style="min-height:38px;padding:0 12px;border-radius:8px;border:1px solid '+(dark?'#3b495b':'#cbd5e1')+';background:transparent;color:inherit;cursor:pointer">'+esc(T('发一条测试','Send test'))+'</button>'
+    +'<span id="bdPushMsg" style="font-size:12px;color:#2b8a3e"></span>'
+    +'</div>'
+    +'<div id="bdRecentWrap" style="display:none;margin-top:10px;border-top:1px dashed '+(dark?'#33404e':'#dde5ee')+';padding-top:6px;font-size:12px;opacity:.8">'
+    +'<div style="margin-bottom:4px">'+esc(T('最近推送（最多显示 4 条）','Recent (up to 4)'))+':</div><div id="bdRecent"></div></div>'
+    +'</div>'
+    +'<div style="'+cardStyle()+'"><div style="font-size:14px;font-weight:700;margin-bottom:8px">'+esc(T('🎨 主题与电脑 exe','🎨 Theme & PC agent (exe)'))+'</div>'
+    +'<div style="display:flex;gap:8px;margin-bottom:6px">'
+    +'<select id="bdThemeSel" style="flex:1;padding:7px 8px;border-radius:8px;border:1px solid '+(dark?'#33404e':'#cfd8e3')+';background:'+(dark?'#1b232e':'#fff')+';color:inherit"></select>'
+    +'<button type="button" id="bdThemeBtn" style="min-height:36px;padding:0 12px;border-radius:8px;border:none;background:#2b8a6e;color:#fff;cursor:pointer">'+esc(T('应用','Apply'))+'</button>'
+    +'</div>'
+    +'<div id="bdThemeMsg" style="font-size:12px;color:#2b8a3e;min-height:18px;margin-bottom:2px"></div>'
+    +'<div style="font-size:11.5px;opacity:.7;margin-bottom:10px">'+esc(T('下拉框选中主题即立即下发，掌机约 1 秒内自动换肤（旧版重开生效）。','Theme applies immediately when selected; BananaDeck 1.0.3+ hot-switches within ~1s.'))+'</div>'
+    +'<div style="font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">'
+    +'<span style="opacity:.8">'+esc(T('需要完整电脑监控：电脑安装并运行 PC exe 即可。','For full PC monitoring, run BananaDeck-PC.exe on your PC.'))+'</span>'
+    +'<button type="button" id="bdCopyUrl" style="padding:5px 10px;border-radius:7px;border:1px solid '+(dark?'#3b495b':'#cbd5e1')+';background:transparent;color:inherit;cursor:pointer;font-size:12px">'+esc(T('复制 exe 下载地址','Copy exe download URL'))+'</button>'
+    +'</div></div>';
+
+  renderAppBtns(dark);
+  document.getElementById('bdSendBtn').onclick=function(){ bdSend(false); };
+  document.getElementById('bdDemoBtn').onclick=function(){ bdSend(true); };
+  var sel=document.getElementById('bdThemeSel');
+  // 选中即自动应用主题
+  sel.addEventListener('change', function(){
+    BD_ST.themeEdited=false;
+    bdApplyTheme(sel.value);
+  });
+  sel.addEventListener('blur', function(){ BD_ST.themeEdited=false; });
+  document.getElementById('bdThemeBtn').onclick=function(){
+    var s=document.getElementById('bdThemeSel'); if(s) bdApplyTheme(s.value);
+  };
+  document.getElementById('bdCopyUrl').onclick=function(){
+    var url='https://github.com/acggxx/BananaDeck/releases/';
+    if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(url).then(function(){ var el=document.getElementById('bdThemeMsg'); if(el){ el.style.color='#2b8a3e'; el.textContent=T('✓ 下载地址已复制到剪贴板','✓ Download URL copied'); } }); }
+    else { window.prompt(T('复制此链接','Copy URL'), url); }
+  };
+}
+function renderAppBtns(dark){
+  var w=document.getElementById('bdAppBtns'); if(!w) return;
+  if(dark==null) dark=document.documentElement.classList.contains('dark');
+  w.innerHTML='';
+  [['qq','QQ'],['discord','Discord'],['other',T('自定义','Other')]].forEach(function(p){
+    var sel=(BD_ST.app===p[0]);
+    var b=document.createElement('button'); b.type='button'; b.textContent=p[1];
+    b.style.cssText='flex:1;min-height:34px;border-radius:8px;border:1px solid '+(sel?'#3a7bd5':(dark?'#33404e':'#cfd8e3'))+';background:'+(sel?'#3a7bd5':(dark?'#232c37':'#eef3f9'))+';color:'+(sel?'#fff':'inherit')+';cursor:pointer';
+    b.onclick=function(){ BD_ST.app=p[0]; renderAppBtns(dark); };
+    w.appendChild(b);
+  });
+}
+function fmtNet(b){ b=Number(b)||0; return b>1048576 ? (b/1048576).toFixed(1)+' MB/s' : (b/1024).toFixed(0)+' KB/s'; }
+function cpuTempOf(c){ return (c && c.temp!=null ? c.temp : '--') + '°C'; }
+function updateBdView(j){
+  var banner=document.getElementById('bdSrcBanner'); if(!banner) return;
+  var map={
+    exe:[T('🟢 当前数据源：电脑 exe（完整电脑遥测 + QQ/Discord 通知）','🟢 Active source: PC agent (exe)'),'#137a43'],
+    cfm:[T('🔵 当前数据源：CFM 内嵌服务（本机模式）','🔵 Active source: CFM embedded service'),'#1d5fbf'],
+    bfm:[T('🔵 当前数据源：BFM 内嵌服务（本机模式）','🔵 Active source: BFM embedded service'),'#1d5fbf'],
+    connecting:[T('🟡 掌机 BananaDeck 正在连接…','🟡 Handheld BananaDeck connecting…'),'#a86800'],
+    stopped:[T('⚪ 掌机 BananaDeck 未运行','⚪ Handheld BananaDeck not running'),'#666']
+  };
+  var info=map[j.active]||map.stopped;
+  banner.style.borderLeftColor=info[1]; banner.textContent=info[0];
+  document.getElementById('bdTip').style.display=j.running?'none':'block';
+  var lc=j.local||{}, cpu=lc.cpu||{}, mem=lc.mem||{}, net=lc.net||{}, gpu=lc.gpu||{};
+  var pc=j.pc||null, pcActive=(j.active==='exe');
+  var hint=document.getElementById('bdExeHint');
+  if(pcActive && pc){
+    hint.style.display='none';
+    document.getElementById('bdStatFrom').textContent=T('🖥 电脑实时状态（来自电脑 exe，掌机下屏显示的也是这套电脑数据）','🖥 PC live status (from PC agent — the same data shown on the handheld screen)');
+    cpu=pc.cpu||{}; mem=pc.mem||{}; net=pc.net||{}; gpu=pc.gpu||{};
+    var lsub=document.getElementById('bdLocalSub');
+    lsub.style.display='block';
+    lsub.textContent=T('掌机本机参考：CPU 温度 ','Handheld reference: CPU temp ')+cpuTempOf(lc.cpu||{})+' · '+T('内存 ','MEM ')+(lc.mem?lc.mem.pct:'--')+'%';
+  } else {
+    hint.style.display='none';
+    document.getElementById('bdStatFrom').textContent=T('掌机本机实时状态（来自 ','Handheld local telemetry (from ')+j.this_app+T('；打开电脑 exe 后自动切为电脑数据）',' — PC exe not running; opens PC data when running）');
+    document.getElementById('bdLocalSub').style.display='none';
+  }
+  document.getElementById('bdStatCpu').textContent=(cpu.pct!=null?cpu.pct:'--')+'%';
+  document.getElementById('bdStatTemp').textContent=(cpu.temp!=null?cpu.temp:'--')+'°C';
+  document.getElementById('bdStatMem').textContent=(mem.pct!=null?mem.pct:'--')+'%';
+  document.getElementById('bdStatNet').textContent=fmtNet(net.down);
+  document.getElementById('bdStatGpu').textContent=(gpu.temp!=null?gpu.temp:'--')+'°C';
+
+  var rw=document.getElementById('bdRecentWrap'), rc=document.getElementById('bdRecent');
+  var nkey='';
+  if(j.notifies && j.notifies.length){
+    rw.style.display='block';
+    j.notifies.slice(0,4).forEach(function(n){ nkey+=String(n.id||'')+'|'+String(n.title||'')+';'; });
+    if(nkey!==BD_ST.nkey){
+      BD_ST.nkey=nkey; rc.innerHTML='';
+      j.notifies.slice(0,4).forEach(function(n){
+        var d=document.createElement('div');
+        d.style.cssText='white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:2px 0';
+        var tag=(n.app==='qq'?'QQ':(n.app==='discord'?'Discord':T('消息','Msg')));
+        d.textContent='['+tag+'] '+n.title+(n.body?' · '+n.body:'');
+        rc.appendChild(d);
+      });
+    }
+  } else {
+    BD_ST.nkey='';
+    if(rw.style.display!=='none') rw.style.display='none';
+  }
+
+  // 主题下拉框只在列表变化时重建 options；仅在用户未展开/未编辑时同步当前值
+  var sel=document.getElementById('bdThemeSel');
+  var themes=j.themes||[];
+  var key=themes.map(function(t){ return t.id+'|'+(t.zh||'')+'|'+(t.en||''); }).join(',');
+  if(key!==BD_ST.themesKey){
+    BD_ST.themesKey=key;
+    var prev=sel.value;
+    sel.innerHTML='';
+    themes.forEach(function(t){
+      var o=document.createElement('option');
+      o.value=t.id; o.textContent=isEn()?(t.en||t.id):(t.zh||t.id);
+      sel.appendChild(o);
+    });
+    if(prev) sel.value=prev;
+  }
+  if(document.activeElement!==sel && !BD_ST.themeEdited && !BD_ST.themeBusy && j.theme){
+    sel.value=j.theme;
+  }
+}
+function bdApplyTheme(name){
+  var tm=document.getElementById('bdThemeMsg');
+  BD_ST.themeBusy=true;
+  if(tm){ tm.style.color='#a86800'; tm.textContent=T('正在切换主题…','Applying theme…'); }
+  fetch('/api/bananadeck/theme?'+new URLSearchParams({name:name}).toString(),{method:'POST',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){
+    BD_ST.themeBusy=false; BD_ST.themeEdited=false;
+    if(tm){
+      if(res && res.ok){ tm.style.color='#2b8a3e'; tm.textContent=T('✓ 已下发主题并热切换生效','✓ Theme applied and hot-switched'); }
+      else { tm.style.color='#c0392b'; tm.textContent=T('主题切换失败，请重试','Theme apply failed'); }
+    }
+    bdFetchStatus();
+  }).catch(function(){
+    BD_ST.themeBusy=false;
+    if(tm){ tm.style.color='#c0392b'; tm.textContent=T('网络错误，主题未下发','Network error, theme not applied'); }
+  });
+}
+function bdSend(demo){
+  var t=demo?T('BananaDeck 测试','BananaDeck Test'):((document.getElementById('bdTitle')||{}).value||'');
+  var b=demo?T('消息链路正常，电脑 exe 上线会自动优先切回。','Link OK. PC exe takes priority automatically once online.'):((document.getElementById('bdBodyTxt')||{}).value||'');
+  var pm=document.getElementById('bdPushMsg');
+  if(!t.trim()&&!b.trim()){ if(pm) pm.textContent=T('请先输入标题或内容','Please enter a title or message'); return; }
+  if(pm){ pm.style.color='#3a7bd5'; pm.textContent=T('发送中…','Sending…'); }
+  var qs=new URLSearchParams({app:BD_ST.app,title:t,body:b}).toString();
+  fetch('/api/bananadeck/push?'+qs,{method:'POST',credentials:'same-origin'}).then(function(r){return r.json();}).then(function(res){
+    if(pm){
+      pm.style.color=res && res.ok?'#2b8a3e':'#c0392b';
+      if(res && res.ok) pm.textContent=res.forwarded_exe ? T('✓ 已转发给电脑 exe 推送','✓ Forwarded via PC exe') : T('✓ 已通过本机内嵌服务推送','✓ Sent via local embedded service');
+      else pm.textContent=T('发送失败，请重试','Send failed');
+    }
+    bdFetchStatus();
+  }).catch(function(){ if(pm){ pm.style.color='#c0392b'; pm.textContent=T('网络错误','Network error'); } bdFetchStatus(); });
+}
+window.bdOpen=function(){
+  closeBd();
+  BD_ST.themesKey=''; BD_ST.themeBusy=false; BD_ST.themeEdited=false;
+  var dark=document.documentElement.classList.contains('dark');
+  var m=document.createElement('div'); m.id='bdMask';
+  m.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.48);display:flex;align-items:center;justify-content:center;padding:14px';
+  m.onclick=function(e){ if(e.target===m) closeBd(); };
+  var box=document.createElement('div');
+  box.style.cssText='background:'+(dark?'#1a212a':'#fff')+';color:'+(dark?'#e6edf5':'#222')+';border:1px solid '+(dark?'#33404e':'#e2e8ef')+';border-radius:14px;padding:16px 18px;max-width:540px;width:100%;max-height:88vh;overflow:auto;box-shadow:0 14px 44px rgba(0,0,0,.45);font:14px -apple-system,system-ui,"Segoe UI",sans-serif';
+  var hd=document.createElement('div');
+  hd.style.cssText='display:flex;align-items:center;justify-content:space-between;margin-bottom:10px';
+  var ttl=document.createElement('div'); ttl.style.cssText='font-weight:700;font-size:16px'; ttl.textContent=T('🖥 BananaDeck 副屏（exe / CFM / BFM 兼容）','🖥 BananaDeck (exe / CFM / BFM)');
+  var cb=document.createElement('button'); cb.type='button'; cb.textContent='✕';
+  cb.style.cssText='border:none;background:transparent;color:inherit;font-size:20px;cursor:pointer;padding:0 4px';
+  cb.onclick=closeBd;
+  hd.appendChild(ttl); hd.appendChild(cb); box.appendChild(hd);
+  var body=document.createElement('div'); body.id='bdBody'; box.appendChild(body);
+  m.appendChild(box); document.body.appendChild(m);
+  buildBdSkeleton();
+  window.addEventListener('keydown', bdKey);
+  bdFetchStatus();
+  BD_ST.timer=setInterval(bdFetchStatus,3000);
+};
+})();
+</script>
+"""
+if not _BD_KIND == "zz_never":
+    try:
+        TPL_ZH = TPL_ZH.replace("</body></html>", _BD_INIT_WEB + "</body></html>", 1)
+    except Exception:
+        pass
+_bd_bridge_start()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "CananaFileManager/" + APP_VERSION
     # 读超时：客户端宣称的长度比实际发的多时，别把线程吊死在那里
@@ -5543,6 +6544,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def handle_one_request(self):
         """客户端中途取消上传会直接断 TLS，这里静默收尾，别往日志灌一堆 traceback。"""
+        if not getattr(self, "_bd_checked", False):
+            self._bd_checked = True
+            try:
+                if _bd_sniff_and_serve(self.connection):
+                    self.close_connection = True
+                    return
+            except Exception:
+                self.close_connection = True
+                return
         try:
             return super().handle_one_request()
         except (ssl.SSLError, ConnectionError, OSError):
@@ -5808,6 +6818,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._api_usb(q)
 
         # ---------- 智能调速开关（默认开；关闭时不限速直通写入） ----------
+        if u.path.startswith("/api/bananadeck/"):
+            _r = _bd_api(self, u, q, self.command)
+            if _r is not None:
+                return _r
+            return self._json({"ok": False, "err": "not_found"})
         if u.path == "/api/adapt":
             wants = q.get("on")
             if wants:
@@ -6179,6 +7194,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._api_usb(q)
 
         # ---------- 智能调速开关（默认开；关闭时不限速直通写入） ----------
+        if u.path.startswith("/api/bananadeck/"):
+            _r = _bd_api(self, u, q, self.command)
+            if _r is not None:
+                return _r
+            return self._json({"ok": False, "err": "not_found"})
         if u.path == "/api/adapt":
             wants = q.get("on")
             if wants:
@@ -6209,7 +7229,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if _themepage is None:
                 return self.send_error(404, "themes module missing")
             try:
-                body = _themepage.render_themes(root_key, ROOTS).encode("utf-8")
+                body = _bd_unify_subpage_html(_themepage.render_themes(root_key, ROOTS), "theme", root_key).encode("utf-8")
             except Exception as e:
                 return self.send_error(500, "themes render failed: %s" % e)
             self.send_response(200)
@@ -6252,7 +7272,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 awjs = getattr(_themepage, "AW_JS", "") if _themepage is not None else ""
                 awin = getattr(_themepage, "AW_INIT", "awInit();\n") if _themepage is not None else ""
-                body = _mediapage.render_page(root_key, ROOTS, awjs, awin).encode("utf-8")
+                body = _bd_unify_subpage_html(_mediapage.render_page(root_key, ROOTS, awjs, awin), "media", root_key).encode("utf-8")
             except Exception as e:
                 return self.send_error(500, "media render failed: %s" % e)
             self.send_response(200)
@@ -6279,7 +7299,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if _storepage is None:
                 return self.send_error(404, "store module missing")
             try:
-                body = _storepage.render_store(root_key, ROOTS).encode("utf-8")
+                body = _bd_unify_subpage_html(_storepage.render_store(root_key, ROOTS), "store", root_key).encode("utf-8")
             except Exception as e:
                 return self.send_error(500, "store render failed: %s" % e)
             self.send_response(200)
@@ -6317,7 +7337,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         root_key = _k
                         break
             try:
-                body = _libpage.render_library(root_key, cur_lang(), ROOTS).encode("utf-8")
+                body = _bd_unify_subpage_html(_libpage.render_library(root_key, cur_lang(), ROOTS), "lib", root_key).encode("utf-8")
             except Exception as e:
                 return self.send_error(500, "library render failed: %s" % e)
             self.send_response(200)
