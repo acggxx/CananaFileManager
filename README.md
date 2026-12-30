@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.4**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.5**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -132,7 +132,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.1.4.tar.gz -C /data
+tar xzf CananaFileManager-1.1.5.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -149,7 +149,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.1.4
+python3 tools/make-local-package.py 1.1.5
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -157,10 +157,10 @@ python3 tools/make-local-package.py 1.1.4
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.1.4
+python3 tools/make-store-package.py 1.1.5
 ```
 
-输出 `dist/CananaFileManager-1.1.4-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.1.5-aarch64.zip`：服务器 + `library.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -171,7 +171,7 @@ python3 tools/make-store-package.py 1.1.4
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.4`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.5`
 
 ## 安全
 
@@ -219,6 +219,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.1.5**（CFM 纯中文独立版）— **商店/主题/游戏页顶栏与文件页像素级对齐 + 智能调速切页不再闪变**：彻底清理子页面样式串扰（商店 `.tabs{margin:14px 0 10px}`、主题 `.tabs{margin-bottom:10px}` 污染顶栏 `nav.tabs` 导致顶栏被撑到 71px/57px），锁定子页面顶栏与文件页桌面端完全一致的字号（14px）、标签高度（29px）、深色按钮底色（`#1e2731`）与当前页高亮色（`#2f6ac0`），窄屏保持同样的 sticky 吸顶与紧凑布局；桌面端统一预留滚动条槽位（`scrollbar-gutter:stable`），消除文件页（有滚动条）与商店/主题页（无滚动条）之间右侧按钮组左右偏移 15px 的问题。修复「智能调速」按钮在切换页面时先显示「开」再跳回「关」的闪变：服务端直接把真实开关状态写入首屏 HTML 按钮样式/文字与 JS `AP_ON` 初值，后台请求仅在状态外部变化时同步（DOM 变更去重），中英文界面均生效。
 - **1.1.4**（CFM 纯中文独立版）— **剥离独立「素材刮削」网页页**（刮削功能已完整集成在「游戏管理」页右上角「⚡ 自动刮削」中）：移除 `media.py` 内独立页面 HTML 模板与页面渲染路由，旧 `/media` 地址直接 302 跳转到 `/library` 游戏管理页；同步关闭仅独立页使用、会回显卡内绝对目录路径的接口（`plan` / `sources` / `apply`），只保留游戏管理自动刮削所需的 4 个接口（`state` / `games` / `scrape` / `stop`），API 密钥只从卡上配置文件读取、不在网页回显；顶栏统一为文件管理 / 游戏管理 / 商店管理 / 主题管理四个标签（版本号、防休眠、智能调速、BananaDeck、深色开关全部一致），全页面空闲去闪烁保持不变。
 - **1.1.3**（CFM 纯中文独立版）— 新增 **「🖥 BananaDeck」网页副屏面板与内嵌服务**（兼容 CFM/BFM 三源规则：电脑运行 1.0.3+ `BananaDeck-PC.exe` 时优先显示电脑数据并支持通知推送，未开 exe 时掌机自动使用 CFM 8081 / BFM 8080 内嵌服务；支持网页推送 QQ/Discord/自定义消息、一键切换主题约 1 秒热换肤、实时状态卡片）；主题下拉框改为选中即应用且轮询不重置展开状态；**优化网页空闲重绘**：USB 状态栏、防休眠按钮与最近推送仅在内容变化时更新 DOM，后台隐藏标签页暂停轮询并在切回时补刷，减少同时开多个网页时的画面闪烁。**全页面顶栏与防闪烁统一**：游戏管理、商店管理、主题管理、素材刮削四个子页面顶栏与文件管理页完全对齐（相同的标签导航与高亮、`v版本 · Power by acggxx` 版本号、`防休眠`、`智能调速`、`BananaDeck` 开关弹窗与 `深色` 切换均可用，中英文切换按钮同步保留）；四个子页面自身的防休眠倒计时与商店任务计时器也改为仅内容变化时写 DOM，子页面空闲不再每 0.5 秒重绘。
 - **1.1.2**（CFM 纯中文独立版）— 自适应控速重构为**窄甜区水位控制（38~65MB Dirty+Writeback）**：避免 TF 卡进入 TLC 直写/GC 慢速段前把脏页攒到 124MB 内核硬顶卡死；内核主动限速时不叠加 sleep，低水位干净期按 +8%/2s 比例自动爬升甜点位（最高 128 MiB/s，高性能卡不被固定上限限速），分卡记忆按安全上限起步；新增网页顶栏 **「⚡ 智能调速：开/关」开关**（关闭即零限速直通写入，即时生效并持久化到 `data/up_adapt_enabled.json`）；补偿定时唤醒开销，网页 8 秒速度窗口增加左端线性插值；**修复掌机下屏菜单 USB 有线开关触摸点击无响应**（卡片状态值 `clock` 被误写为 `idle`）并增加点击日志。

@@ -91,7 +91,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.1.4"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.1.5"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -2050,6 +2050,7 @@ td.path{color:#7a8fa6;font-size:12px;max-width:300px;overflow:hidden;text-overfl
 #mbar{display:none}
 .upbtns{display:contents}
 @media (hover:none){a,button,td a.btn{-webkit-tap-highlight-color:rgba(58,123,213,.18)}}
+@media (min-width:701px){html{scrollbar-gutter:stable}}
 @media (max-width:700px){
  header{position:sticky;top:0;z-index:60;padding:8px 12px;gap:8px}
  header h1{font-size:14.5px}
@@ -5353,6 +5354,9 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@ROOTJS@@", json.dumps(root_key))
                .replace("@@PATHJS@@", json.dumps(rel))
                .replace("@@VERSION@@", APP_VERSION)
+               .replace('id="ap" class="wk on"', 'id="ap" class="%s"' % ("wk on" if _ap_init_on() else "wk"))
+               .replace(">⚡ 智能调速：开</button>", ">⚡ 智能调速：" + ("开" if _ap_init_on() else "关") + "</button>")
+               .replace("var AP_ON=true, AP_INFLIGHT=false", "var AP_ON=" + ("true" if _ap_init_on() else "false") + ", AP_INFLIGHT=false")
                .replace("</body></html>", backup_ui_html() + "</body></html>"))
 
 
@@ -6227,6 +6231,13 @@ def _bd_ensure_started():
 
 
 # ---------- 子页面顶栏统一：与文件管理页同布局（版本号 / 防休眠 / 智能调速 / BananaDeck / 深色 / 语言） ----------
+def _ap_init_on():
+    try:
+        return bool(_up_adapt_is_enabled())
+    except Exception:
+        return True
+
+
 def _bd_unify_subpage_html(text, tab, root_key):
     try:
         if 'class="hver"' in text and 'id="ap"' in text:
@@ -6247,16 +6258,52 @@ def _bd_unify_subpage_html(text, tab, root_key):
                   .replace("@@THEMELINK@@", theme_u))
         hdr = hdr.replace('<span class="libtag">📁 文件管理</span>',
                           '<a class="root" href="%s" title="文件管理">📁 文件管理</a>' % home_u, 1)
+        _ap_on = _ap_init_on()
         tab_u = {"lib": lib_u, "store": store_u, "theme": theme_u}.get(tab)
         if tab_u:
             hdr, _n = re.subn(r'<a class="root" href="%s"[^>]*>(.*?)</a>' % re.escape(tab_u),
                               lambda mm: '<span class="libtag">%s</span>' % mm.group(1), hdr, count=1)
             assert _n == 1
 
-        extra_css = ('<style>header nav.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap}'
-                     'header nav.tabs .root,header nav.tabs .libtag{flex:0 0 auto;padding:5px 10px;font-size:13px;border-radius:5px;white-space:nowrap}'
-                     'header .hver{color:#8ea3b8;font-size:12px;white-space:nowrap;padding:0 4px;user-select:none;letter-spacing:.2px}'
-                     'html.dark header .hver{color:#8b9aab}</style>')
+        hdr = hdr.replace('id="ap" class="wk on"', 'id="ap" class="%s"' % ("wk on" if _ap_on else "wk"), 1)
+        hdr = hdr.replace(">⚡ 智能调速：开</button>", ">⚡ 智能调速：" + ("开" if _ap_on else "关") + "</button>", 1)
+
+        extra_css = (
+            "<style id=\"cfm_hdr_unify\">"
+            "@media (min-width:701px){html{scrollbar-gutter:stable}}"
+            "header{position:static;top:auto;z-index:auto;background:#1b1f24;color:#fff;padding:10px 16px;margin:0;border:0;border-radius:0;box-shadow:none;display:flex;align-items:center;gap:12px;flex-wrap:wrap;height:auto;min-height:0;min-width:0}"
+            "html.dark header{background:#0e1218}"
+            "header h1{font-size:16px;line-height:normal;margin:0 12px 0 0;padding:0;color:#fff;font-weight:700;letter-spacing:normal;flex:0 1 auto;min-width:0;white-space:nowrap}"
+            "header nav.tabs{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0;padding:0;border:0;background:transparent;box-shadow:none;border-radius:0;flex:0 1 auto;order:0;width:auto;height:auto;min-height:0;max-height:none;overflow:visible}"
+            "header nav.tabs::-webkit-scrollbar{display:none}"
+            "header nav.tabs .root,header nav.tabs .libtag{display:block;flex:0 0 auto;margin:0;padding:5px 10px;font-size:14px;font-weight:400;line-height:normal;border:0;border-radius:5px;white-space:nowrap;box-shadow:none;text-decoration:none;min-height:0;min-width:0;max-height:none}"
+            "header nav.tabs .root{color:#9fb4c9;background:transparent}"
+            "header nav.tabs .root:hover{color:#fff;background:transparent;text-decoration:none}"
+            "header nav.tabs .libtag{background:#3a7bd5;color:#fff;cursor:default}"
+            "html.dark header nav.tabs .libtag{background:#2f6ac0;color:#fff}"
+            "header .sp{flex:1 1 auto;display:block;margin:0;padding:0;width:auto;height:0;background:transparent;border:0}"
+            "header .hver{display:block;color:#8ea3b8;font-size:12px;line-height:normal;white-space:nowrap;padding:0 4px;margin:0;border:0;border-radius:0;background:transparent;box-shadow:none;user-select:none;letter-spacing:.2px;height:auto}"
+            "html.dark header .hver{color:#8b9aab}"
+            "header .wk{display:inline-block;background:#2b333c;color:#cfe0f2;border:1px solid #3d4a58;border-radius:6px;padding:5px 10px;margin:0;font-size:12px;line-height:normal;font-weight:400;font-family:inherit;cursor:pointer;white-space:nowrap;text-decoration:none;box-shadow:none;flex:0 0 auto;height:auto;min-height:0;min-width:0;max-height:none;text-transform:none}"
+            "header .wk:hover{background:#36404c;color:#cfe0f2;text-decoration:none}"
+            "html.dark header .wk{background:#1e2731;color:#cfe0f2;border-color:#33404e}"
+            "html.dark header .wk:hover{background:#27323e}"
+            "header .wk.on,html.dark header .wk.on{background:#1f6f3f;border-color:#2e8b52;color:#eafaf0}"
+            "header .wk.on:hover,html.dark header .wk.on:hover{background:#25804a}"
+            "header .wk.onwarn,html.dark header .wk.onwarn{background:#6b5010;border-color:#8a6a15;color:#ffe9b0}"
+            "header .wk.onwarn:hover,html.dark header .wk.onwarn:hover{background:#7d5e13}"
+            "@media (max-width:760px){"
+            "header{position:sticky;top:0;z-index:60;flex-wrap:wrap;gap:6px 8px;padding:7px 10px}"
+            "header h1{font-size:14.5px;margin:0;flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+            "header .hver{display:none}"
+            "header .sp{display:none}"
+            "header nav.tabs{order:5;flex:1 1 100%;display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:1px 0;margin:0}"
+            "header nav.tabs::-webkit-scrollbar{display:none}"
+            "header nav.tabs .root,header nav.tabs .libtag{flex:0 0 auto;padding:6px 10px;font-size:12.5px;border-radius:8px;white-space:nowrap}"
+            "header #wk,header #th{flex:0 0 auto;padding:6px 8px;font-size:12px;border-radius:8px}"
+            "}"
+            "</style>"
+        )
 
         is_en = False
         try:
@@ -6264,9 +6311,9 @@ def _bd_unify_subpage_html(text, tab, root_key):
         except Exception:
             is_en = False
         ap_js = ("<script>(function(){window.BD_EN=" + ("true" if is_en else "false") + ";"
-                 "var AP_ON=true,AP_INFLIGHT=false;"
+                 "var AP_ON=" + ("true" if _ap_on else "false") + ",AP_INFLIGHT=false;"
                  "function apRender(){var b=document.getElementById('ap');if(!b)return;"
-                 "b.textContent=window.BD_EN?'\\u26a1 Smart Pace: '+(AP_ON?'On':'Off'):'\\u26a1 \\u667a\\u80fd\\u8c03\\u901f\\uff1a'+(AP_ON?'\\u5f00':'\\u5173');"
+                 "var _t=window.BD_EN?'\\u26a1 Smart Pace: '+(AP_ON?'On':'Off'):'\\u26a1 \\u667a\\u80fd\\u8c03\\u901f\\uff1a'+(AP_ON?'\\u5f00':'\\u5173');if(b.textContent!==_t)b.textContent=_t;"
                  "var _c=AP_ON?'wk on':'wk';if(b.className!==_c)b.className=_c;}"
                  "window.adaptToggle=function(){if(AP_INFLIGHT)return;AP_INFLIGHT=true;var nxt=AP_ON?0:1;"
                  "fetch('/api/adapt?on='+nxt,{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){"
