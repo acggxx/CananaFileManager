@@ -17,3 +17,9 @@ dist/
 # 在线素材库接口地址/密钥，只放在设备卡上，不入库
 banana/cfm_media_online.json
 cfm_media_online.json
+
+# 运行时状态与设备凭证（含 linkrom_svc.json 内的 device_key，绝不入库）
+data/
+lrs_sha256_cache.json
+*.bak
+*.bak_*

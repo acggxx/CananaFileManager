@@ -48,6 +48,11 @@ try:                      # 主题管理（BananaThemes 主题库）：独立模
 except Exception:         # pragma: no cover
     _themepage = None
 
+try:                      # LinkRom在线服务：按设备每日额度刮削封面；文件缺失时不影响主程序
+    import linkrom_svc as _lrsvc
+except Exception:         # pragma: no cover
+    _lrsvc = None
+
 try:                      # 主机端防休眠（合盖不断连）：独立模块；缺失时退化为仅网页 Wake Lock
     import awake as _awake
 except Exception:         # pragma: no cover
@@ -91,7 +96,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.1.7"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.1.8"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -2576,7 +2581,7 @@ html:not(.dark) .usbbar.off{background:#f8fafc;color:#475569;border-color:#cbd5e
 html:not(.dark) .usbbar .wbadge{background:#e2e8f0;color:#334155}
 html:not(.dark) .usbbar button.sec,html:not(.dark) .usbbar a.ubtn.sec{color:#334155;border-color:#94a3b8}
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><a class="root" href="@@LRLINK@@" title="LinkRom在线服务">🌐 LinkRom在线服务</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
  id="ap" class="wk on" onclick="adaptToggle()" title="智能调速：开启时按 TF 卡甜点位自动控速，防缓存打满掉速；关闭则不限速直接写入（便于对比测速）">⚡ 智能调速：开</button><button id="bd" class="wk" onclick="bdOpen()" title="BananaDeck 双屏副屏：兼容电脑 exe / CFM / BFM，电脑 exe 在线自动优先">🖥 BananaDeck</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
@@ -5350,6 +5355,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
                .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
                .replace("@@THEMELINK@@", "/themes?root=%s" % urllib.parse.quote(root_key))
+               .replace("@@LRLINK@@", "/linkrom?root=%s" % urllib.parse.quote(root_key))
                .replace("@@BKBTNS@@", bk_btns)
                .replace("@@ROOTJS@@", json.dumps(root_key))
                .replace("@@PATHJS@@", json.dumps(rel))
@@ -5357,7 +5363,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace('id="ap" class="wk on"', 'id="ap" class="%s"' % ("wk on" if _ap_init_on() else "wk"))
                .replace(">⚡ 智能调速：开</button>", ">⚡ 智能调速：" + ("开" if _ap_init_on() else "关") + "</button>")
                .replace("var AP_ON=true, AP_INFLIGHT=false", "var AP_ON=" + ("true" if _ap_init_on() else "false") + ", AP_INFLIGHT=false")
-               .replace("</body></html>", backup_ui_html() + "</body></html>"))
+               .replace("</body></html>", backup_ui_html() + (_lrsvc.main_identity_widget_html() if _lrsvc is not None else "") + "</body></html>"))
 
 
 # ---------- USB 有线连接（RNDIS USB 网卡）：无线 + 有线双轨传输、网页状态提示 ----------
@@ -6251,15 +6257,17 @@ def _bd_unify_subpage_html(text, tab, root_key):
         lib_u = "/library?root=%s" % rq
         store_u = "/store?root=%s" % rq
         theme_u = "/themes?root=%s" % rq
+        lrs_u = "/linkrom?root=%s" % rq
         hdr = (hdr.replace("@@VERSION@@", APP_VERSION)
                   .replace("@@LANGSW@@", "")
                   .replace("@@LIBLINK@@", lib_u)
                   .replace("@@STORELINK@@", store_u)
-                  .replace("@@THEMELINK@@", theme_u))
+                  .replace("@@THEMELINK@@", theme_u)
+                  .replace("@@LRLINK@@", lrs_u))
         hdr = hdr.replace('<span class="libtag">📁 文件管理</span>',
                           '<a class="root" href="%s" title="文件管理">📁 文件管理</a>' % home_u, 1)
         _ap_on = _ap_init_on()
-        tab_u = {"lib": lib_u, "store": store_u, "theme": theme_u}.get(tab)
+        tab_u = {"lib": lib_u, "store": store_u, "theme": theme_u, "lrsvc": lrs_u}.get(tab)
         if tab_u:
             hdr, _n = re.subn(r'<a class="root" href="%s"[^>]*>(.*?)</a>' % re.escape(tab_u),
                               lambda mm: '<span class="libtag">%s</span>' % mm.group(1), hdr, count=1)
@@ -6874,6 +6882,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 _up_adapt_set_enabled(str(wants[0]).strip().lower() not in ("0", "false", "off", "no", ""))
             return self._json({"ok": True, "enabled": _up_adapt_is_enabled()})
 
+        if u.path.startswith("/api/lrsvc/"):
+            if _lrsvc is None:
+                return self._json({"ok": False, "error": "linkrom_svc module missing"}, 404)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            lim = (48 << 20) if u.path.endswith("save_cover") else (2 << 20)
+            if n < 0 or n > lim:
+                self.close_connection = True
+                return self._json({"ok": False, "error": "请求体过大"}, 413)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+            except Exception:
+                return self._json({"ok": False, "error": "请求体不是合法 JSON"}, 400)
+            try:
+                code, res = _lrsvc.handle_post(u.path, body, q)
+            except Exception as e:
+                return self._json({"ok": False, "error": "接口处理失败：%s" % e}, 500)
+            return self._json(res, code)
+
         # ---------- 文本文件在线保存：POST /api/text/save?root=&p=，请求体 {"content","encoding"} ----------
         if u.path == "/api/text/save":
             p = real_path(root_key, rel)
@@ -7302,6 +7331,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if _themepage is None:
                 return self._json({"ok": False, "error": "themes module missing"}, 404)
             return self._json(_themepage.api(u.path, q))
+
+        # ---------- LinkRom在线服务：页面 + 接口（按设备额度从 LinkROM 刮削封面） ----------
+        if u.path in ("/linkrom", "/linkrom/"):
+            if _lrsvc is None:
+                return self.send_error(404, "linkrom_svc module missing")
+            try:
+                body = _bd_unify_subpage_html(_lrsvc.render_page(root_key, cur_lang()), "lrsvc", root_key).encode("utf-8")
+            except Exception as e:
+                return self.send_error(500, "linkrom render failed: %s" % e)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if u.path.startswith("/api/lrsvc/"):
+            if _lrsvc is None:
+                return self._json({"ok": False, "error": "linkrom_svc module missing"}, 404)
+            try:
+                code, res = _lrsvc.handle_get(u.path, q)
+            except Exception as e:
+                return self._json({"ok": False, "error": "接口处理失败：%s" % e}, 500)
+            return self._json(res, code)
 
         # ---------- 素材刮削：页面 + 接口（卡上素材包 → roms/<平台>/media/<槽位>） ----------
         # 独立「素材刮削」页面已剥离：旧链接直接跳转到集成了自动刮削的「游戏管理」页

@@ -27,6 +27,7 @@ PKG = "CananaFileManager"
 FILES = [
     ("CananaFileManager/CananaFileManager.py", PKG + "/CananaFileManager.py", 0o644),
     ("CananaFileManager/library.py", PKG + "/library.py", 0o644),
+    ("CananaFileManager/linkrom_svc.py", PKG + "/linkrom_svc.py", 0o644),
     ("CananaFileManager/store.py", PKG + "/store.py", 0o644),
     ("CananaFileManager/store-catalog/catalog.json", PKG + "/store-catalog/catalog.json", 0o644),
     ("CananaFileManager/store-catalog/catalog.zh-CN.json", PKG + "/store-catalog/catalog.zh-CN.json", 0o644),
