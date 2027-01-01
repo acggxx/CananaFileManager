@@ -477,6 +477,29 @@ def _cache_write(path, data):
 
 
 # ---------- 商店管理器（rocknixds-store）调用 ----------
+# 有些系统镜像（如带国区补丁的 BananaOS）把 EasyPSP / EasyCast 直接装进系统分区
+# /usr/share/<id>（run.py + VERSION），掌机磁贴经 run-store-app 交给 run-easy 启动。
+# 这时 /data/store/apps 里的旧商店副本已经不生效，状态应以镜像内 VERSION 为准。
+_IMAGE_ROOT = "/usr/share"
+_IMAGE_MANAGED = ("easypsp", "easycast")
+
+
+def _image_version(ident):
+    """镜像内置应用的版本号；不是镜像内置（官方镜像没有 run.py）时返回空串。"""
+    # run-store-app delegates these two launchers to run-easy when run.py exists.
+    if ident not in _IMAGE_MANAGED:
+        return ""
+    root = os.path.join(_IMAGE_ROOT, ident)
+    if not os.path.isfile(os.path.join(root, "run.py")):
+        return ""
+    try:
+        with open(os.path.join(root, "VERSION"), encoding="ascii") as src:
+            version = src.read(64).strip()
+    except (OSError, UnicodeError):
+        return ""
+    return version if re.fullmatch(r"v?[0-9]+(?:[.][0-9]+)+", version) else ""
+
+
 def _cli_list():
     """跑一次 `rocknixds-store list` 并解析。返回 (apps, descs, notes, stamp, err)。"""
     cli = _find_cli()
@@ -2496,6 +2519,8 @@ def _run(q):
         return _json({"ok": False, "error": "未知操作"}, 400)
     if not ID_RE.match(ident):
         return _json({"ok": False, "error": "应用 ID 无效"}, 400)
+    if _image_version(ident):
+        return _json({"ok": False, "error": "系统内置应用，请通过系统更新升级"}, 409)
     if cmap and ident not in cmap:
         return _json({"ok": False, "error": "商店目录里没有这个应用"}, 404)
     if action == "remove":
@@ -2674,6 +2699,9 @@ def api_list():
     if apps is not None:
         for a in apps:
             c = cmap.get(a["id"], {})
+            image = _image_version(a["id"])
+            if image:
+                a = dict(a, have=image, new="", state="installed", size=0)
             req = c.get("requires") or {}
             size = a.get("size") or 0
             out_apps.append({
@@ -2681,7 +2709,8 @@ def api_list():
                 "developer": a.get("developer", ""), "genre": a.get("genre", ""),
                 "players": a.get("players", ""),
                 "have": a.get("have", ""), "new": a.get("new", ""),
-                "state": a.get("state", ""), "state_zh": _state_zh(a),
+                "state": a.get("state", ""), "state_zh": "系统内置" if image else _state_zh(a),
+                "image_managed": bool(image),
                 "size": size, "size_text": _human(size),
                 "summary": a.get("summary", ""), "desc": descs.get(a["id"], c.get("description", "")),
                 "notes": notes.get(a["id"], ""), "accent": a.get("accent", ""),
@@ -3065,7 +3094,7 @@ function actsHtml(a){
   h+='<button class="btn pri sm" onclick="act(\'update\',\''+e(a.id)+'\',event)">⬆ 更新</button>';
  else if(a.state==='install')
   h+='<button class="btn pri sm" onclick="act(\'install\',\''+e(a.id)+'\',event)">⬇ '+(a.builtin?'恢复':'安装')+'</button>';
- if(a.have)
+ if(a.have&&!a.image_managed)
   h+='<button class="btn sm danger-ghost" onclick="askRemove(\''+e(a.id)+'\',event)">'+(a.builtin?'隐藏':'卸载')+'</button>';
  h+='<button class="btn sm" onclick="openDetail(\''+e(a.id)+'\',event)">详情</button>';
  return h;
@@ -3115,11 +3144,11 @@ function renderOnline(){
 function localRowApp(a){
  var ico=a.icon+'&t='+encodeURIComponent(a.have||'')+'_'+(DATA.catalog_time||0);
  var tags='<span class="tag '+stateCls(a.state)+'">'+e(a.state==='update'?'可更新':'已安装')+'</span>';
- if(a.builtin) tags+='<span class="tag mute">系统内置</span>';
+ if(a.builtin||a.image_managed) tags+='<span class="tag mute">系统内置</span>';
  var sub='<code>'+e(a.id)+'</code> · 已装 '+e(a.have)+(a.new&&a.new!==a.have?' · 最新 '+e(a.new):'')+(a.size_text?' · '+e(a.size_text):'');
  var acts='';
  if(a.state==='update') acts+='<button class="btn pri sm" onclick="act(\'update\',\''+e(a.id)+'\',event)">⬆ 更新</button>';
- acts+='<button class="btn sm danger-ghost" onclick="askRemove(\''+e(a.id)+'\',event)">'+(a.builtin?'从菜单隐藏':'卸载')+'</button>';
+ if(!a.image_managed) acts+='<button class="btn sm danger-ghost" onclick="askRemove(\''+e(a.id)+'\',event)">'+(a.builtin?'从菜单隐藏':'卸载')+'</button>';
  acts+='<button class="btn sm" onclick="openDetail(\''+e(a.id)+'\',event)">详情</button>';
  return '<div class="lrow"><div class="icon sm"><img loading="lazy" src="'+e(ico)+'" alt="" onerror="this.parentNode.classList.add(\'noimg\');this.remove()"></div>'
   +'<div class="lmain"><div class="lname">'+e(a.name)+tags+'</div><div class="lsub">'+sub+'</div></div>'
@@ -3321,12 +3350,13 @@ function openDetail(id, ev){
  }
  if(a.state==='unsupported') h+='<div class="warnbox">这个应用没有为当前掌机机型提供版本（支持的机型：'+e((a.devices||[]).map(devText).join(' / ')||'未知')+'）。</div>';
  if(a.state.indexOf('needs-')===0) h+='<div class="warnbox">当前系统版本偏低，安装需要 '+e(a.state_zh)+'。</div>';
- if(a.builtin) h+='<div class="warnbox">这是 BananaOS 系统自带的内置应用：「'+(a.have?'卸载只是从掌机菜单里隐藏，随时可以再「恢复」':'恢复后会重新出现在掌机菜单里')+'」。</div>';
+ if(a.image_managed) h+='<div class="warnbox">系统内置版本，随 BananaOS 升级。旧商店副本的版本不计入更新。</div>';
+ else if(a.builtin) h+='<div class="warnbox">这是 BananaOS 系统自带的内置应用：「'+(a.have?'卸载只是从掌机菜单里隐藏，随时可以再「恢复」':'恢复后会重新出现在掌机菜单里')+'」。</div>';
  $('detailBody').innerHTML=h;
  var foot='';
  if(a.state==='update') foot+='<button class="btn pri" onclick="closeDetail();act(\'update\',\''+e(a.id)+'\')">⬆ 更新到 '+e(a.new)+'</button>';
  else if(a.state==='install') foot+='<button class="btn pri" onclick="closeDetail();act(\'install\',\''+e(a.id)+'\')">⬇ '+(a.builtin?'恢复到菜单':'安装')+'</button>';
- if(a.have) foot+='<button class="btn danger-ghost" onclick="closeDetail();askRemove(\''+e(a.id)+'\')">'+(a.builtin?'从菜单隐藏':'卸载')+'</button>';
+ if(a.have&&!a.image_managed) foot+='<button class="btn danger-ghost" onclick="closeDetail();askRemove(\''+e(a.id)+'\')">'+(a.builtin?'从菜单隐藏':'卸载')+'</button>';
  foot+='<button class="btn" onclick="closeDetail()">关闭</button>';
  $('detailFoot').innerHTML=foot;
  $('detailMask').classList.add('on');
