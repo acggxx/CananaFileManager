@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.8**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.1.9**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -133,7 +133,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.1.8.tar.gz -C /data
+tar xzf CananaFileManager-1.1.9.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -150,7 +150,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.1.8
+python3 tools/make-local-package.py 1.1.9
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -158,10 +158,10 @@ python3 tools/make-local-package.py 1.1.8
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.1.8
+python3 tools/make-store-package.py 1.1.9
 ```
 
-输出 `dist/CananaFileManager-1.1.8-aarch64.zip`：服务器 + `library.py` + `linkrom_svc.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.1.9-aarch64.zip`：服务器 + `library.py` + `linkrom_svc.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -172,7 +172,7 @@ python3 tools/make-store-package.py 1.1.8
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.8`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.1.9`
 
 ## 安全
 
@@ -220,6 +220,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.1.9**（CFM 纯中文独立版）— **LinkRom在线服务：隐藏服务器地址 + 自动识别所有存储**：「本机识别码」卡片不再显示服务器 IP/端口，改为显示「服务来源：LinkROM 云端图库」，前端 `/api/lrsvc/local`、`/api/lrsvc/identity` 接口同步移除 `server_url` 字段，连接异常文本对 IP/端口自动脱敏，模块内默认服务地址改为编码内置（页面源码、接口与代码文件均不含明文服务器地址）。平台刮削页移除「存储卡：卡1/卡2」下拉框，自动识别所有已挂载存储（内置存储 `/data` 与 TF 卡 `/run/sd2` 插卡自动合并扫描）：平台列表跨存储汇总 ROM/已有封面/缺封面数量，任务列表合并所有存储的 ROM 并按 `(root_key, folder, rel)` 前后端双重去重，每条 ROM 携带真实存储标识，封面仍写回其所属存储卡自身的 `roms/<目录>/media/box/`（跨卡不串目录、同文件不重复扣额度）。
 - **1.1.8**（CFM 纯中文独立版）— **新增「🌐 LinkRom在线服务」与「本机识别码」**：顶栏「主题管理」右侧新增独立页面（文件/游戏/商店/主题/LinkRom 五个页面顶栏统一同步），主页「备份配置」旁新增「🆔 本机识别码」按钮弹窗（芯片序列号 + Wi-Fi MAC，支持单独/合并一键复制与一键上传绑定）。LinkRom 在线服务直连 LinkROM 服务器：设备凭证 `device_key` 仅存掌机本地状态文件 `data/linkrom_svc.json`，网页接口一律脱敏不返回完整凭证；显示每日限额（默认 100 张/台）、今日已用/剩余、今日与累计流量与总刮削数，支持同步服务器状态；可指定卡1/卡2与具体平台（含「全部可刮平台」）或仅挑未识别封面的 ROM 刮削。**刮削前强制同步服务端信息**（网关 `/sync` 硬校验，离线/同步失败直接拒绝开始），服务端强制每日 100 张原子限额与封禁拦截。支持服务端多级容错匹配（去地区/汉化标签、别名/简繁/罗马数字归一、同名多版本 size 消歧或共用封面）+ **本地文件 SHA-256 兜底匹配**（`useHash` 默认开启，哈希按 size+mtime 持久缓存于 `data/lrs_sha256_cache.json`，只有名称匹配不到时才计算哈希二次请求）；**429 限流自动退避与跳过继续**（429 不扣张数，日志明确显示匹配方式与失败原因）。封面下载后 WebP/JPEG 在浏览器 Canvas 自动转 PNG（PNG 原样直存），失败自动申请退回当次额度（服务端防重复退额），保存到 `roms/<实际目录>/media/box/<小写stem>.png`（JPEG 兜底 `.jpg`）并清理同 stem 其它后缀旧封面避免模拟器读旧图。全程只改 CFM 包内文件，不改系统目录。
 - **1.1.7**（CFM 纯中文独立版）— **机内刮削（banana-scrape）支持别名目录合并与所选范围精确刮削**：自动刮削第②阶段明确命名为「② 机内刮削」，与①本地素材匹配（含 Imgs 扁平封面）职责清晰分工、先后接力不冲突（①先补本地现成封面，②跳过①刚补好的封面只补剩余缺失项）；②底层仍调用掌机原生 `/usr/bin/banana-scrape` 在线下载封面，但在应用包装层通过 `/tmp` 临时符号链接暂存区与独立临时 `systems.conf`（`BANANA_SYSTEMS` / `BANANA_ROMS`）自动把 `SFC`/`snes`、`PS`/`psx`、`FC`/`nes` 等整合包别名目录合并到对应原生平台段，机内工具能直接识别；不再整卡裸跑后再删图——只暂存并处理你勾选的平台/游戏，不触碰未勾选部分；自动跳过已有封面（不覆盖），隔离另一张卡（`BANANA_SD2` 指向空目录），不写标题画面 label 到卡上，只把新封面原子写回各 ROM 真实所在目录 `media/box`，用完自动清理暂存区；界面完成提示直接显示「机内刮削新增 N 张」。全程不修改 `/usr/bin/banana-scrape` 与 `/etc/banana/systems.conf` 等任何系统文件；同步中英 i18n 词条。
 - **1.1.6**（CFM 纯中文独立版）— **支持 Imgs 扁平封面 + 自动刮削全平台开放 + 平台表扩充至 59 个（199 个别名）**：封面索引新增 `Imgs` 桶，识别 `<平台>/Imgs/<游戏同名>.png|jpg|jpeg|webp` 扁平封面并按精确同名优先匹配（例如整包 `D:\QQD\SFC` 下 906 个原生 `.smc/.sfc` ROM 可 100% 精确匹配同名 Imgs 封面），扫描 ROM 时跳过 `Imgs` 图片目录；自动刮削弹窗与后端不再写死 GB / GBC / GBA / NDS 四平台，放开为扫描卡上实际存在的全部支持平台（在线 API 仅对受支持源发请求，不浪费积分），卡 1 已能直接刮削此前漏掉的 Mega Drive 118 个游戏、卡 2 支持 SFC 等整合目录；平台表从 21 扩到 **59 个**、目录/压缩包别名扩到 **199 个**，完整识别截图整合包的 `PS / SMS / GG / GW / WS / VB / PCE / PCECD / A2600 / HBMAME / VARCADE / EASYRPG` 等目录与 `SFC.zip / PS.zip` 压缩包名；`DC / DREAMCAST` 改为支持原生 Dreamcast，移出跳过名单；`ports` 不作为 ROM 平台（避免把启动脚本当 ROM 扫出）。

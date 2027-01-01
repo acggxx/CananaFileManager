@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CFM《LinkRom在线服务》模块（独立模块，主程序 try/except 导入）：
 - 本机识别码读取：芯片序列号（/sys/firmware/devicetree/base/serial-number，RK3568 OTP）+ Wi-Fi MAC
-- 一键上传注册设备到 LinkROM 网关（http://112.74.215.26:19781），显示每日 100 张剩余额度
+- 一键上传注册设备到 LinkROM 网关，显示每日 100 张剩余额度
 - 刮削前强制同步服务器信息（CFM 后端与 LinkROM 网关双重强制），支持选择指定平台 ROM 刮削
 - WebP 等格式由浏览器 Canvas 统一转 PNG 后原子写入 roms/<目录>/media/box/<stem>.png
 - 只写包内自身 data/linkrom_svc.json 与所选 ROM 目录下的 media/box 封面文件，不碰系统目录。
@@ -30,7 +30,8 @@ try:
 except Exception:  # pragma: no cover
     _lib = None
 
-SERVER_URL = (os.environ.get("LRS_SERVER_URL") or "http://112.74.215.26:19781").rstrip("/")
+_DEFAULT_SERVER_B64 = "aHR0cDovLzExMi43NC4yMTUuMjY6MTk3ODE="  # 默认服务地址编码内置，页面与接口均不回传明文地址
+SERVER_URL = (os.environ.get("LRS_SERVER_URL") or base64.b64decode(_DEFAULT_SERVER_B64).decode("ascii")).rstrip("/")
 _STATE_LOCK = threading.RLock()
 
 # CFM 平台 sid -> LinkROM 服务端标准平台名
@@ -160,7 +161,9 @@ def _http_post_json(path, obj, timeout=25):
             body = b""
         return e.code, "application/json", body, ""
     except (urllib.error.URLError, socket.timeout, TimeoutError, OSError) as e:
-        reason = getattr(e, "reason", None) or str(e) or "连接超时"
+        reason = str(getattr(e, "reason", None) or str(e) or "连接超时")
+        reason = reason.replace(SERVER_URL, "LinkROM云端图库")
+        reason = re.sub(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b", "云端", reason)
         raise RuntimeError("连接 LinkROM 服务器失败（%s）" % reason)
 
 
@@ -241,11 +244,11 @@ def handle_get(path, q):
     if path == "/api/lrsvc/identity":
         ident = read_identity()
         st = _load_state()
-        return 200, dict(ident, ok=True, bound=bool(st.get("device_key")), server_url=SERVER_URL)
+        return 200, dict(ident, ok=True, bound=bool(st.get("device_key")))
     if path == "/api/lrsvc/local":
         ident = read_identity()
         st = _load_state()
-        return 200, dict(ident, ok=True, bound=bool(st.get("device_key")), server_url=SERVER_URL,
+        return 200, dict(ident, ok=True, bound=bool(st.get("device_key")),
                          cached=st.get("last_status"), cached_at=st.get("last_status_wall") or 0)
     return 404, {"ok": False, "error": "未知接口"}
 
@@ -268,6 +271,11 @@ def _scan_systems(root_key):
         return {}
 
 
+def _all_root_keys():
+    """自动识别所有当前挂载存在的存储根（如卡1 /data 与卡2 /run/sd2），无需前端选择。"""
+    return [k for k in _ROOT_MAP.keys() if _root_base(k)]
+
+
 def _safe_folder(folder):
     folder = str(folder or "")
     return bool(folder) and len(folder) <= 100 and folder not in (".", "..") and not re.search(r"[/\\\x00]", folder)
@@ -280,7 +288,6 @@ def _safe_stem(stem):
 
 def handle_post(path, body, q):
     body = body if isinstance(body, dict) else {}
-    rk = str(body.get("root_key") or (q.get("root") or ["card1"])[0] or "card1")
 
     if path == "/api/lrsvc/register":
         return _do_register()
@@ -289,42 +296,55 @@ def handle_post(path, body, q):
         return _do_sync()
 
     if path == "/api/lrsvc/platforms":
-        systems = _scan_systems(rk)
+        roots = _all_root_keys()
+        agg = {}
+        for rkey in roots:
+            for sid, entry in _scan_systems(rkey).items():
+                lr_p = SID_TO_LR.get(sid)
+                if not lr_p:
+                    continue
+                items = entry.get("items") or []
+                if not items:
+                    continue
+                has_box = sum(1 for it in items if _item_has_box(entry, it))
+                nm = (_lib.BANANA_SYSTEMS.get(sid) or {}).get("name") or lr_p
+                a = agg.setdefault(sid, {"sid": sid, "lr_platform": lr_p, "name": nm,
+                                         "total": 0, "has_box": 0, "missing": 0})
+                a["total"] += len(items)
+                a["has_box"] += has_box
+                a["missing"] += len(items) - has_box
         out = []
-        for sid, entry in systems.items():
-            lr_p = SID_TO_LR.get(sid)
-            if not lr_p:
-                continue
-            items = entry.get("items") or []
-            if not items:
-                continue
-            has_box = sum(1 for it in items if _item_has_box(entry, it))
-            nm = (_lib.BANANA_SYSTEMS.get(sid) or {}).get("name") or lr_p
-            out.append({
-                "sid": sid, "lr_platform": lr_p, "name": nm,
-                "label": "%s（%s · ROM %d / 已有封面 %d）" % (lr_p, sid, len(items), has_box),
-                "total": len(items), "has_box": has_box, "missing": len(items) - has_box,
-            })
+        for sid, a in agg.items():
+            a["label"] = "%s（%s · ROM %d / 已有封面 %d）" % (a["lr_platform"], sid, a["total"], a["has_box"])
+            out.append(a)
         out.sort(key=lambda x: (-x["missing"], x["lr_platform"]))
-        return 200, {"ok": True, "root_key": rk, "platforms": out}
+        return 200, {"ok": True, "root_key": "all", "roots": roots, "platforms": out}
 
     if path == "/api/lrsvc/roms":
         sid = str(body.get("sid") or "")
-        systems = _scan_systems(rk)
-        entry = systems.get(sid)
-        if not entry:
-            return 200, {"ok": True, "roms": [], "lr_platform": SID_TO_LR.get(sid, sid)}
+        roots = _all_root_keys()
         roms = []
-        for it in (entry.get("items") or []):
-            roms.append({
-                "root_key": rk, "sid": sid, "lr_platform": SID_TO_LR.get(sid, sid),
-                "folder": it.get("folder") or entry.get("folder") or sid,
-                "rel": it.get("rel") or "", "name": it.get("name") or "",
-                "stem": it.get("stem") or "", "size": int(it.get("size") or 0),
-                "has_box": bool(_item_has_box(entry, it)),
-            })
-        roms.sort(key=lambda x: x["name"].lower())
-        return 200, {"ok": True, "roms": roms, "lr_platform": SID_TO_LR.get(sid, sid)}
+        seen = set()
+        for rkey in roots:
+            entry = _scan_systems(rkey).get(sid)
+            if not entry:
+                continue
+            for it in (entry.get("items") or []):
+                folder = it.get("folder") or entry.get("folder") or sid
+                rel = it.get("rel") or ""
+                key = (rkey, folder, rel)
+                if key in seen:
+                    continue
+                seen.add(key)
+                roms.append({
+                    "root_key": rkey, "sid": sid, "lr_platform": SID_TO_LR.get(sid, sid),
+                    "folder": folder, "rel": rel,
+                    "name": it.get("name") or "", "stem": it.get("stem") or "",
+                    "size": int(it.get("size") or 0),
+                    "has_box": bool(_item_has_box(entry, it)),
+                })
+        roms.sort(key=lambda x: (x["name"].lower(), x["root_key"], x["rel"]))
+        return 200, {"ok": True, "roms": roms, "lr_platform": SID_TO_LR.get(sid, sid), "roots": roots}
 
     if path == "/api/lrsvc/begin":
         # 刮削前强制同步服务器信息：同步失败/封禁/额度耗尽一律拒绝启动
@@ -768,7 +788,7 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
 <main>
   <div class="lrs-card">
     <h2>🆔 本机识别码（芯片序列号 + Wi-Fi MAC）</h2>
-    <p class="lrs-hint">芯片序列号读取自 RK3568 芯片 OTP（<span class="lrs-mono">/sys/firmware/devicetree/base/serial-number</span>），刷机或换 TF 卡都不会变，是掌机唯一码的首选；Wi-Fi MAC 作为辅助标识。服务器：<span id="srvUrl" class="lrs-mono">http://112.74.215.26:19781</span></p>
+    <p class="lrs-hint">芯片序列号读取自 RK3568 芯片 OTP（<span class="lrs-mono">/sys/firmware/devicetree/base/serial-number</span>），刷机或换 TF 卡都不会变，是掌机唯一码的首选；Wi-Fi MAC 作为辅助标识。服务来源：<span class="lrs-mono">LinkROM 云端图库</span></p>
     <div class="lrs-row">
       <div class="lrs-kv"><label>芯片序列号（Chip Serial）</label><input id="chipSerial" class="lrs-in lrs-mono" readonly placeholder="读取中…"></div>
       <button class="lrs-btn" type="button" onclick="copyField('chipSerial',this)">📋 复制序列号</button>
@@ -802,13 +822,8 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
 
   <div class="lrs-card">
     <h2>🎯 选择平台刮削封面</h2>
-    <p class="lrs-hint">只刮 LinkROM 服务器有对应封面的游戏；封面统一以 <span class="lrs-mono">.png</span> 写入该 ROM 所在目录的 <span class="lrs-mono">media/box/&lt;名字&gt;.png</span>（若服务器下发 WebP，会在浏览器里自动转成 PNG）。<b>每次点「开始刮削」前都会强制同步服务器信息</b>，同步失败或额度不足不会开始。</p>
+    <p class="lrs-hint">已<b>自动识别所有存储</b>（内置存储与 TF 卡插卡自动合并扫描，无需选择存储卡）。只刮 LinkROM 服务器有对应封面的游戏；封面统一以 <span class="lrs-mono">.png</span> 写入该 ROM 所在目录的 <span class="lrs-mono">media/box/&lt;名字&gt;.png</span>（若服务器下发 WebP，会在浏览器里自动转成 PNG）。<b>每次点「开始刮削」前都会强制同步服务器信息</b>，同步失败或额度不足不会开始。</p>
     <div class="lrs-row">
-      <label style="font-size:13px">存储卡：</label>
-      <select id="cardSel" class="lrs-sel" onchange="loadPlatforms()">
-        <option value="card1">卡1 /data</option>
-        <option value="card2">卡2 /run/sd2</option>
-      </select>
       <label style="font-size:13px">指定平台：</label>
       <select id="platSel" class="lrs-sel" style="min-width:280px"><option value="">正在扫描平台…</option></select>
       <label style="font-size:13px;display:flex;align-items:center;gap:5px"><input type="checkbox" id="skipHas" checked> 跳过已有封面的 ROM（推荐，省额度）</label>
@@ -910,7 +925,6 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
     apiGet('/api/lrsvc/local').then(function(j){
       $('chipSerial').value=j.chip_serial||'（未读取到）';
       $('wifiMac').value=j.wifi_mac||'（未读取到）';
-      if(j.server_url) $('srvUrl').textContent=j.server_url;
       bound=!!j.bound;
       applyStatus(j.cached, true);
       if(!j.cached){ $('bindBadge').textContent=bound?'已绑定（点同步获取额度）':'未绑定'; $('bindBadge').className='lrs-badge '+(bound?'b':''); }
@@ -955,14 +969,13 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
   window.manualSync=function(){ doSync(false); };
 
   function loadPlatforms(){
-    var rk=$('cardSel').value;
     var sel=$('platSel');
-    sel.innerHTML='<option value="">正在扫描 '+esc(rk)+' 平台…</option>';
-    apiPost('/api/lrsvc/platforms', {root_key: rk}).then(function(j){
+    sel.innerHTML='<option value="">正在自动扫描全部存储平台…</option>';
+    apiPost('/api/lrsvc/platforms', {}).then(function(j){
       var ps=j.platforms||[];
       sel.innerHTML='';
       if(!ps.length){
-        sel.innerHTML='<option value="">未在该卡扫描到可刮削平台（支持 GB/GBC/GBA/FC/SFC/MD/NDS 等）</option>';
+        sel.innerHTML='<option value="">未在所有存储中扫描到可刮削平台（支持 GB/GBC/GBA/FC/SFC/MD/NDS 等）</option>';
         return;
       }
       var totalMiss=0; ps.forEach(function(p){ totalMiss+=p.missing; });
@@ -976,18 +989,20 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
   }
 
   function collectQueue(){
-    var rk=$('cardSel').value, val=$('platSel').value, skip=$('skipHas').checked;
+    var val=$('platSel').value, skip=$('skipHas').checked;
     if(!val) return Promise.resolve([]);
     var sids=[];
     if(val==='__all'){ var opts=$('platSel').options; for(var i=0;i<opts.length;i++){ var v=opts[i].value; if(v&&v!=='__all') sids.push(v); } }
     else sids=[val];
-    var chain=Promise.resolve([]);
+    var seen={}, chain=Promise.resolve([]);
     sids.forEach(function(sid){
       chain=chain.then(function(acc){
-        return apiPost('/api/lrsvc/roms', {root_key: rk, sid: sid}).then(function(j){
+        return apiPost('/api/lrsvc/roms', {sid: sid}).then(function(j){
           var rs=(j.roms||[]);
           if(skip) rs=rs.filter(function(r){ return !r.has_box; });
-          return acc.concat(rs);
+          var add=[];
+          rs.forEach(function(r){ var k=r.root_key+'|'+r.folder+'|'+r.rel; if(!seen[k]){ seen[k]=1; add.push(r); } });
+          return acc.concat(add);
         });
       });
     });
@@ -1131,8 +1146,6 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
   }
 
   refreshIdentity();
-  var initRk=ROOT0||'card1';
-  if(initRk==='card2') $('cardSel').value='card2';
   loadPlatforms();
 })();
 </script>
