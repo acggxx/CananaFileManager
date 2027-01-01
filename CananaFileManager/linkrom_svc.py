@@ -20,6 +20,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 SELF_DIR = os.path.dirname(os.path.abspath(__file__))
 if SELF_DIR not in sys.path:
@@ -33,6 +34,8 @@ except Exception:  # pragma: no cover
 _DEFAULT_SERVER_B64 = "aHR0cDovLzExMi43NC4yMTUuMjY6MTk3ODE="  # 默认服务地址编码内置，页面与接口均不回传明文地址
 SERVER_URL = (os.environ.get("LRS_SERVER_URL") or base64.b64decode(_DEFAULT_SERVER_B64).decode("ascii")).rstrip("/")
 _STATE_LOCK = threading.RLock()
+_SESSION_LOCK = threading.RLock()
+_CURRENT_SESSION = {"id": "", "started": 0.0}
 
 # CFM 平台 sid -> LinkROM 服务端标准平台名
 SID_TO_LR = {
@@ -260,6 +263,61 @@ def _item_has_box(entry, it):
     return bool(box.get(str(it.get("stem") or "").lower()))
 
 
+def _disk_has_box(base, folder, stem):
+    """直接查磁盘 media/box 下是否已有非空封面（不依赖扫描缓存，刚写入的封面也能立即识别）。"""
+    if not base or not _safe_folder(folder) or not _safe_stem(stem):
+        return False
+    box_dir = os.path.join(base, "roms", folder, "media", "box")
+    if not os.path.isdir(box_dir):
+        return False
+    for s in (str(stem), str(stem).lower()):
+        for ext in (".png", ".jpg", ".jpeg", ".webp"):
+            try:
+                p = os.path.join(box_dir, s + ext)
+                if os.path.isfile(p) and os.path.getsize(p) > 100:
+                    return True
+            except OSError:
+                pass
+    return False
+
+
+def _collect_roms_for_sid(sid, sys_caches=None):
+    """统一收集某平台 ROM：按最终封面落盘目标 (root_key, folder, stem.lower()) 去重，has_box 结合磁盘实时检查。
+    保证平台列表 missing 数与实际待刮队列严格一致。"""
+    roots = _all_root_keys()
+    roms = []
+    seen_target = set()
+    for rkey in roots:
+        if sys_caches is not None and rkey in sys_caches:
+            smap = sys_caches[rkey]
+        else:
+            smap = _scan_systems(rkey)
+        entry = (smap or {}).get(sid)
+        if not entry:
+            continue
+        base = _root_base(rkey)
+        for it in (entry.get("items") or []):
+            folder = it.get("folder") or entry.get("folder") or sid
+            rel = it.get("rel") or ""
+            stem = str(it.get("stem") or "")
+            if not _safe_folder(folder) or not _safe_stem(stem):
+                continue
+            tkey = (rkey, folder, stem.lower())
+            if tkey in seen_target:
+                continue
+            seen_target.add(tkey)
+            has_box = bool(_item_has_box(entry, it) or _disk_has_box(base, folder, stem))
+            roms.append({
+                "root_key": rkey, "sid": sid, "lr_platform": SID_TO_LR.get(sid, sid),
+                "folder": folder, "rel": rel,
+                "name": it.get("name") or "", "stem": stem,
+                "size": int(it.get("size") or 0),
+                "has_box": has_box,
+            })
+    roms.sort(key=lambda x: (x["name"].lower(), x["root_key"], x["rel"]))
+    return roms
+
+
 def _scan_systems(root_key):
     base = _root_base(root_key)
     if not base or _lib is None:
@@ -297,53 +355,33 @@ def handle_post(path, body, q):
 
     if path == "/api/lrsvc/platforms":
         roots = _all_root_keys()
-        agg = {}
+        sys_caches = {rkey: _scan_systems(rkey) for rkey in roots}
+        all_sids = []
+        seen_sid = set()
         for rkey in roots:
-            for sid, entry in _scan_systems(rkey).items():
-                lr_p = SID_TO_LR.get(sid)
-                if not lr_p:
-                    continue
-                items = entry.get("items") or []
-                if not items:
-                    continue
-                has_box = sum(1 for it in items if _item_has_box(entry, it))
-                nm = (_lib.BANANA_SYSTEMS.get(sid) or {}).get("name") or lr_p
-                a = agg.setdefault(sid, {"sid": sid, "lr_platform": lr_p, "name": nm,
-                                         "total": 0, "has_box": 0, "missing": 0})
-                a["total"] += len(items)
-                a["has_box"] += has_box
-                a["missing"] += len(items) - has_box
+            for sid in (sys_caches.get(rkey) or {}).keys():
+                if sid not in seen_sid and SID_TO_LR.get(sid):
+                    seen_sid.add(sid)
+                    all_sids.append(sid)
         out = []
-        for sid, a in agg.items():
-            a["label"] = "%s（%s · ROM %d / 已有封面 %d）" % (a["lr_platform"], sid, a["total"], a["has_box"])
-            out.append(a)
+        for sid in all_sids:
+            roms = _collect_roms_for_sid(sid, sys_caches)
+            if not roms:
+                continue
+            has_box = sum(1 for r in roms if r["has_box"])
+            lr_p = SID_TO_LR.get(sid) or sid
+            nm = (_lib.BANANA_SYSTEMS.get(sid) or {}).get("name") or lr_p if _lib else lr_p
+            agg = {"sid": sid, "lr_platform": lr_p, "name": nm, "total": len(roms),
+                   "has_box": has_box, "missing": len(roms) - has_box}
+            agg["label"] = "%s（%s · ROM %d / 已有封面 %d）" % (lr_p, sid, agg["total"], has_box)
+            out.append(agg)
         out.sort(key=lambda x: (-x["missing"], x["lr_platform"]))
         return 200, {"ok": True, "root_key": "all", "roots": roots, "platforms": out}
 
     if path == "/api/lrsvc/roms":
         sid = str(body.get("sid") or "")
+        roms = _collect_roms_for_sid(sid)
         roots = _all_root_keys()
-        roms = []
-        seen = set()
-        for rkey in roots:
-            entry = _scan_systems(rkey).get(sid)
-            if not entry:
-                continue
-            for it in (entry.get("items") or []):
-                folder = it.get("folder") or entry.get("folder") or sid
-                rel = it.get("rel") or ""
-                key = (rkey, folder, rel)
-                if key in seen:
-                    continue
-                seen.add(key)
-                roms.append({
-                    "root_key": rkey, "sid": sid, "lr_platform": SID_TO_LR.get(sid, sid),
-                    "folder": folder, "rel": rel,
-                    "name": it.get("name") or "", "stem": it.get("stem") or "",
-                    "size": int(it.get("size") or 0),
-                    "has_box": bool(_item_has_box(entry, it)),
-                })
-        roms.sort(key=lambda x: (x["name"].lower(), x["root_key"], x["rel"]))
         return 200, {"ok": True, "roms": roms, "lr_platform": SID_TO_LR.get(sid, sid), "roots": roots}
 
     if path == "/api/lrsvc/begin":
@@ -358,6 +396,10 @@ def handle_post(path, body, q):
                          "error": "今日刮削额度已用完（%s/%s 张），请明天再来" % (j.get("used_today"), j.get("daily_limit")), "status": j}
         out = dict(j)
         out["ok"] = True
+        with _SESSION_LOCK:
+            _CURRENT_SESSION["id"] = uuid.uuid4().hex
+            _CURRENT_SESSION["started"] = time.time()
+            out["session_id"] = _CURRENT_SESSION["id"]
         return 200, out
 
     if path == "/api/lrsvc/scrape_one":
@@ -462,6 +504,13 @@ def _scrape_one(body):
     if not key:
         return 200, {"ok": False, "stop": True, "code": "unregistered", "error": "设备未绑定，请先一键上传"}
 
+    req_sid = str(body.get("session_id") or "")
+    with _SESSION_LOCK:
+        cur_sid = _CURRENT_SESSION.get("id") or ""
+    if cur_sid and req_sid != cur_sid:
+        return 200, {"ok": False, "stop": True, "code": "stale_session",
+                     "error": "检测到另一个刮削页面已启动新任务，本页面已自动停止以保护额度不重复扣"}
+
     root_key = str(body.get("root_key") or "card1")
     folder = str(body.get("folder") or "")
     rel = str(body.get("rel") or "")
@@ -480,6 +529,14 @@ def _scrape_one(body):
     rom_root = os.path.normpath(os.path.join(base, "roms", folder)) + os.sep
     if not rom_abs.startswith(rom_root) or not os.path.isfile(rom_abs):
         return 200, {"ok": True, "matched": False, "code": "gone", "message": "ROM 文件已不存在，跳过"}
+
+    # 默认未要求强制重刮时，实时复查磁盘封面：已有封面直接跳过、绝不向服务器发请求扣费
+    force = body.get("force", False)
+    if isinstance(force, str):
+        force = force.lower() not in ("0", "false", "")
+    if not force and _disk_has_box(base, folder, stem):
+        return 200, {"ok": True, "matched": False, "code": "already_has_box", "already_has_box": True,
+                     "message": "本地 media/box 已有该封面，已跳过（未请求服务器，不扣额度）"}
 
     lr_platform = SID_TO_LR.get(sid) or sid
     payload = {"device_key": key, "platform": lr_platform, "filename": name, "stem": stem, "size_bytes": size_bytes}
@@ -854,7 +911,7 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
 <script>
 (function(){
   var ROOT0 = '@@ROOT_KEY@@';
-  var bound = false, running = false, stopFlag = false;
+  var bound = false, running = false, stopFlag = false, sessionId = '';
   var S = {done:0, total:0, ok:0, miss:0, fail:0};
 
   function $(id){ return document.getElementById(id); }
@@ -1001,7 +1058,7 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
           var rs=(j.roms||[]);
           if(skip) rs=rs.filter(function(r){ return !r.has_box; });
           var add=[];
-          rs.forEach(function(r){ var k=r.root_key+'|'+r.folder+'|'+r.rel; if(!seen[k]){ seen[k]=1; add.push(r); } });
+          rs.forEach(function(r){ var k=r.root_key+'|'+r.folder+'|'+String(r.stem||r.name).toLowerCase(); if(!seen[k]){ seen[k]=1; add.push(r); } });
           return acc.concat(add);
         });
       });
@@ -1059,6 +1116,7 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
         return;
       }
       applyStatus(bj, false);
+      sessionId = bj.session_id || '';
       log('✅ 服务器同步完成：今日已用 '+bj.used_today+' / '+bj.daily_limit+'，剩余额度 '+bj.remaining+' 张。','lrs-ok');
       $('runState').textContent='正在生成指定平台任务列表…';
       return collectQueue().then(function(queue){
@@ -1068,7 +1126,10 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
           log('所选平台没有需要处理的 ROM（可取消「跳过已有封面」重试）。','lrs-warn');
           return;
         }
-        log('📋 待处理 ROM 共 '+queue.length+' 个，开始刮削…');
+        log('📋 待处理 ROM 共 '+queue.length+' 个（已按封面目标去重并核对磁盘，已有封面自动剔除），开始刮削…');
+        if(bj.remaining != null && queue.length > Number(bj.remaining)){
+          log('⚠️ 提示：本次队列 '+queue.length+' 个超过今日剩余额度 '+bj.remaining+' 张，额度用完后的新游戏会被拒绝；同一游戏今日已刮过的复用不再扣张数。','lrs-warn');
+        }
         $('runState').textContent='刮削进行中';
         return runLoop(queue, 0);
       });
@@ -1078,13 +1139,19 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
     });
   };
 
+  function finishBatch(){
+    var wasStop = stopFlag;
+    var msg=(wasStop?'⏹ 已手动停止。':'🏁 本批刮削结束。')+'成功 '+S.ok+' 张，未匹配/跳过 '+S.miss+' 个，失败 '+S.fail+' 个（总处理 '+S.done+'/'+S.total+'）。';
+    log(msg,'lrs-ok');
+    $('runState').textContent = wasStop ? '已停止' : '已完成';
+    running=false; stopFlag=false;
+    $('startBtn').disabled=false; $('stopBtn').disabled=true;
+    doSync(true); loadPlatforms();
+  }
+
   function runLoop(queue, idx){
-    if(idx>=queue.length || stopFlag){
-      var msg=(stopFlag?'⏹ 已手动停止。':'🏁 本批刮削结束。')+'成功 '+S.ok+' 张，未匹配/跳过 '+S.miss+' 个，失败 '+S.fail+' 个。';
-      log(msg,'lrs-ok');
-      $('runState').textContent='已完成';
-      running=false; $('startBtn').disabled=false; $('stopBtn').disabled=true;
-      doSync(true); loadPlatforms();
+    if(idx>=queue.length || stopFlag || !running){
+      finishBatch();
       return Promise.resolve();
     }
     var r=queue[idx];
@@ -1092,31 +1159,27 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
     $('curFile').title=r.name;
     $('runState').textContent='刮削中 '+(idx+1)+'/'+queue.length;
 
-    function next(delay){ setTimeout(function(){ runLoop(queue, idx+1); }, delay==null?150:delay); }
-
-    apiPost('/api/lrsvc/scrape_one', {root_key:r.root_key, sid:r.sid, folder:r.folder, rel:r.rel, name:r.name, stem:r.stem, size:r.size, use_hash:$('useHash').checked})
+    // 无分叉单链设计：各分支只返回 {delay:毫秒}，绝不自行调用 next/runLoop/setTimeout(runLoop)；
+    // 统一在末尾唯一的 .then 里递归下一项，数学上保证每个 idx 只处理一次、进度 S.done 永不超过 S.total。
+    return apiPost('/api/lrsvc/scrape_one', {root_key:r.root_key, sid:r.sid, folder:r.folder, rel:r.rel, name:r.name, stem:r.stem, size:r.size, use_hash:$('useHash').checked, session_id:sessionId, force:!$('skipHas').checked})
       .then(function(j){
         if(j.stop){
           S.done++; updateProg();
-          log('⛔ 服务器中止刮削：'+(j.error||j.code),'lrs-err');
-          stopFlag=true; running=false;
-          doSync(true);
-          setTimeout(function(){ $('startBtn').disabled=false; $('runState').textContent='已被服务器中止'; }, 200);
-          return Promise.resolve();
+          log('⛔ 刮削已中止：'+(j.error||j.code),'lrs-err');
+          return {delay:0, halt:true};
         }
         if(!j.matched){
+          S.miss++; S.done++; updateProg();
           if(j.code==='rate_limited'){
             var ws=Math.max(1,Math.min(parseInt(j.retry_after||5,10)||5,30));
-            S.miss++; S.done++; updateProg();
-            log('⏳ 服务器限流保护，休息 '+ws+' 秒后继续刮削（跳过本张不扣额度）','lrs-warn');
-            setTimeout(function(){ runLoop(queue, idx+1); }, ws*1000); return Promise.resolve();
+            log('⏳ 服务器限流保护，休息 '+ws+' 秒后继续刮削（本次未扣额度，串行继续不分叉）','lrs-warn');
+            return {delay:ws*1000};
           }
-          S.miss++; S.done++; updateProg();
-          if(j.code==='net_err') log('网络异常跳过 '+r.name+'：'+(j.message||''),'lrs-warn');
+          if(j.code==='already_has_box') log('↷ 跳过 '+r.name+'（本地已有封面，未请求服务器不扣额度）');
+          else if(j.code==='net_err') log('网络异常跳过 '+r.name+'：'+(j.message||''),'lrs-warn');
           else log('· 未匹配 '+r.name+'（'+(j.message||j.code||'未找到')+'）');
-          next(120); return Promise.resolve();
+          return {delay:120};
         }
-        // 匹配成功：转成 PNG 后保存到 media/box
         return toPngB64(j.b64, j.content_type).catch(function(){ return {b64:j.b64, ctype:j.content_type}; })
           .then(function(imgData){
             return apiPost('/api/lrsvc/save_cover', {root_key:r.root_key, folder:r.folder, stem:r.stem, b64:imgData.b64, log_id:j.meta&&j.meta.log_id});
@@ -1129,6 +1192,7 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
               var via=(j.meta&&j.meta.via)||'exact';
               var tag=via==='sha256'?' [SHA-256哈希匹配'+(j.meta&&j.meta.sha_cached?'·读缓存':'')+']':(via==='alias'?' [别名/汉化名匹配]':(via==='clean'?' [标签/前缀清洗匹配]':''));
               if(j.meta&&j.meta.multi_share) tag+=' [同名共用封面]';
+              if(j.meta&&j.meta.dup_reuse) tag+=' [今日已刮复用·未重复扣额度]';
               log('✔ '+r.name+' → '+(j.meta&&j.meta.title||'')+tag+'（已存 media/box/'+(sj.path?String(sj.path).split('/').pop():r.stem.toLowerCase()+(sj.ext||'.png'))+'，剩余额度 '+(sj.remaining!=null?sj.remaining:'-')+'）','lrs-ok');
             } else {
               S.fail++;
@@ -1136,13 +1200,31 @@ html.dark .lrs-sel{background:#101820;border-color:#334155}
               log('✘ '+r.name+' 保存失败：'+(sj.error||''),'lrs-err');
             }
             updateProg();
+            return {delay:150};
           });
       })
       .catch(function(e){
         S.fail++; S.done++; updateProg();
         log('✘ 请求异常 '+r.name+'：'+e,'lrs-err');
+        return {delay:200};
       })
-      .then(function(){ if(!stopFlag && running) next(150); });
+      .then(function(step){
+        step = step || {delay:150};
+        if(step.halt){
+          running=false;
+          doSync(true);
+          $('startBtn').disabled=false; $('stopBtn').disabled=true;
+          $('runState').textContent='已安全中止';
+          log('⛔ 已安全中止：成功 '+S.ok+' 张，未匹配/跳过 '+S.miss+' 个，失败 '+S.fail+' 个（处理 '+S.done+'/'+S.total+'），旧页面不会再继续扣费。','lrs-warn');
+          return Promise.resolve();
+        }
+        if(stopFlag || !running){
+          finishBatch();
+          return Promise.resolve();
+        }
+        return new Promise(function(res){ setTimeout(res, step.delay==null?150:step.delay); })
+          .then(function(){ return runLoop(queue, idx+1); });
+      });
   }
 
   refreshIdentity();

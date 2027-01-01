@@ -4,7 +4,7 @@
 
 # CananaFileManager（CFM · 香蕉全能管理器 · 纯中文独立版）
 
-> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.2.0**）。
+> 本仓库是 BananaFileManager 主线 2.6 的纯中文独立版：界面、文档与说明只保留中文，图标文字改为 **CFM**，版本号从 **1.0.0** 起算（当前 **1.2.1**）。
 
 > **可与主线 BFM 共存**：CFM 固定使用 **8081（HTTP）/ 8444（HTTPS）**，主线 BFM 仍用 8080 / 8443，两套服务可以同时运行、互不冲突。
 
@@ -133,7 +133,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.2.0.tar.gz -C /data
+tar xzf CananaFileManager-1.2.1.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -150,7 +150,7 @@ python3 CananaFileManager.py   # 或前台直接运行
 **方式三：直接放根目录包**
 
 ```sh
-python3 tools/make-local-package.py 1.2.0
+python3 tools/make-local-package.py 1.2.1
 ```
 
 解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下即可 `sh start.sh`，无需安装。
@@ -158,10 +158,10 @@ python3 tools/make-local-package.py 1.2.0
 **方式四：Store 包**
 
 ```sh
-python3 tools/make-store-package.py 1.2.0
+python3 tools/make-store-package.py 1.2.1
 ```
 
-输出 `dist/CananaFileManager-1.2.0-aarch64.zip`（含 `usb_net/ko/` 默认模块及 `ko/<内核版本>/` 子目录的多内核 RNDIS 模块）：服务器 + `library.py` + `linkrom_svc.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
+输出 `dist/CananaFileManager-1.2.1-aarch64.zip`（含 `usb_net/ko/` 默认模块及 `ko/<内核版本>/` 子目录的多内核 RNDIS 模块）：服务器 + `library.py` + `linkrom_svc.py` + `store.py` + `themes.py` + `awake.py` + `media.py` + `media_index.json.gz` + `menu.py`（内置 PySDL2 与字体）+ `launch.sh` / `start.sh` / `stop.sh` + `VERSION` + 256 px 图标 + 默认主题（`default-theme/`），并随包附带自签证书（`cert/`）。首次启动会把证书复制到 `data/cert`，掌机没有 `openssl` 也能直接使用 HTTPS（8444）；读不到证书时只监听 8081，菜单与启停脚本仍能正确识别服务状态。
 
 ## 使用
 
@@ -172,7 +172,7 @@ python3 tools/make-store-package.py 1.2.0
 - **重名**：弹窗选择替换 / 并存 / 跳过
 - **复制 / 移动**：每行「复制」「移动」→ 打开目标文件夹 →「📋 粘贴」
 - **停止**：`sh /data/CananaFileManager/stop.sh`
-- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.2.0`
+- **服务版本**：HTTP 响应头 `Server: CananaFileManager/1.2.1`
 
 ## 安全
 
@@ -220,6 +220,7 @@ docs/screenshots/           中文界面截图
 
 ## 更新记录
 
+- **1.2.1**（CFM 纯中文独立版）— **修复 LinkRom 在线服务刮削队列分叉导致超额扣费，新增同日重复刮削幂等保护与多重防重**：修复此前遇到「未匹配 / 服务器限流」时前端循环同时由内部 `next()` 与末尾 `.then()` 重复调度、导致 1 条任务链指数分叉成多条并行链重复请求同一 ROM 的严重问题（曾出现缺 21 个封面却进度涨到 65/21 并扣光 100 张每日额度）。现改为严格单链串行 Promise 队列（每条只由末尾统一调度下一步），进度与实际队列严格一致不超界；新增刮削会话 `session_id` 互斥（多标签页开启新任务会自动停止旧页面）；新增封面目录实时磁盘复查，默认「跳过已有封面」开启时本地已有封面的 ROM 直接跳过、不发请求到服务器；平台「缺 N 个」显示数与实际刮削队列统一按封面目标去重计算；同时配合服务端同日同 ROM 幂等扣费保护（同一设备当天重复拉取同一已刮封面不重复扣额度、满额后仍可重拉当天已刮封面）与「今日已刮复用·未重复扣额度」提示，即使跨版本旧客户端并发请求也不会重复扣费。
 - **1.2.0**（CFM 纯中文独立版）— **USB 有线兼容 BananaOS 0.8.3，多内核版本自包含自适应**：0.8.3 官方固件内核升级至 `7.2.15-banana`，其 OTG 配置关闭了 `USB_CONFIGFS`，导致原包内 `7.2.7-banana` 的 RNDIS 模块无法 `insmod`（报 `insmod u_ether failed`）。本版新增针对 `7.2.15-banana` 编译的`libcomposite.ko` / `u_ether.ko` / `usb_f_rndis.ko` 三件套，置于包内 `usb_net/ko/7.2.15-banana/`（原 0.8.1 `7.2.7-banana` 模块原样保留）；`usb_net.sh` 启动时按 `uname -r` 自动选用匹配的内核模块目录，网页端开关与下屏菜单「USB 有线」开关同时生效。修复全程仅加载包内自带模块到内存并操作 configfs，不写入 `/lib`、`/usr/lib` 等系统目录，不修改内核镜像与引导文件。已在 RG DS Plus 真机 0.8.3 实测：`usb0` 正常绑定 `10.7.0.1`，电脑自动获取 `10.7.0.x` 地址，`ping`、`http://10.7.0.1:8081/` 网页访问、SSH `10.7.0.1:22` 登录全部通过，开关停止/启动循环约 4.5 秒自动恢复连接；同时保持对 0.8.1 的兼容。
 - **1.1.9**（CFM 纯中文独立版）— **LinkRom在线服务：隐藏服务器地址 + 自动识别所有存储**：「本机识别码」卡片不再显示服务器 IP/端口，改为显示「服务来源：LinkROM 云端图库」，前端 `/api/lrsvc/local`、`/api/lrsvc/identity` 接口同步移除 `server_url` 字段，连接异常文本对 IP/端口自动脱敏，模块内默认服务地址改为编码内置（页面源码、接口与代码文件均不含明文服务器地址）。平台刮削页移除「存储卡：卡1/卡2」下拉框，自动识别所有已挂载存储（内置存储 `/data` 与 TF 卡 `/run/sd2` 插卡自动合并扫描）：平台列表跨存储汇总 ROM/已有封面/缺封面数量，任务列表合并所有存储的 ROM 并按 `(root_key, folder, rel)` 前后端双重去重，每条 ROM 携带真实存储标识，封面仍写回其所属存储卡自身的 `roms/<目录>/media/box/`（跨卡不串目录、同文件不重复扣额度）。
 - **1.1.8**（CFM 纯中文独立版）— **新增「🌐 LinkRom在线服务」与「本机识别码」**：顶栏「主题管理」右侧新增独立页面（文件/游戏/商店/主题/LinkRom 五个页面顶栏统一同步），主页「备份配置」旁新增「🆔 本机识别码」按钮弹窗（芯片序列号 + Wi-Fi MAC，支持单独/合并一键复制与一键上传绑定）。LinkRom 在线服务直连 LinkROM 服务器：设备凭证 `device_key` 仅存掌机本地状态文件 `data/linkrom_svc.json`，网页接口一律脱敏不返回完整凭证；显示每日限额（默认 100 张/台）、今日已用/剩余、今日与累计流量与总刮削数，支持同步服务器状态；可指定卡1/卡2与具体平台（含「全部可刮平台」）或仅挑未识别封面的 ROM 刮削。**刮削前强制同步服务端信息**（网关 `/sync` 硬校验，离线/同步失败直接拒绝开始），服务端强制每日 100 张原子限额与封禁拦截。支持服务端多级容错匹配（去地区/汉化标签、别名/简繁/罗马数字归一、同名多版本 size 消歧或共用封面）+ **本地文件 SHA-256 兜底匹配**（`useHash` 默认开启，哈希按 size+mtime 持久缓存于 `data/lrs_sha256_cache.json`，只有名称匹配不到时才计算哈希二次请求）；**429 限流自动退避与跳过继续**（429 不扣张数，日志明确显示匹配方式与失败原因）。封面下载后 WebP/JPEG 在浏览器 Canvas 自动转 PNG（PNG 原样直存），失败自动申请退回当次额度（服务端防重复退额），保存到 `roms/<实际目录>/media/box/<小写stem>.png`（JPEG 兜底 `.jpg`）并清理同 stem 其它后缀旧封面避免模拟器读旧图。全程只改 CFM 包内文件，不改系统目录。
