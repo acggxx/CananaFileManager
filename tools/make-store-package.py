@@ -55,8 +55,15 @@ for f in sorted(os.listdir(os.path.join(ROOT_DIR, "CananaFileManager", "default-
 # Self-contained USB RNDIS wired-network controller (insmod only to runtime, never touches /lib)
 FILES.append(("CananaFileManager/usb_net/usb_net.sh", PKG + "/usb_net/usb_net.sh", 0o755))
 FILES.append(("CananaFileManager/usb_net/usb_dhcp.py", PKG + "/usb_net/usb_dhcp.py", 0o755))
-for ko in ("libcomposite.ko", "u_ether.ko", "usb_f_rndis.ko"):
-    FILES.append(("CananaFileManager/usb_net/ko/" + ko, PKG + "/usb_net/ko/" + ko, 0o644))
+ko_root = os.path.join(ROOT_DIR, "CananaFileManager", "usb_net", "ko")
+for dp, dns, fs in os.walk(ko_root):
+    dns.sort()
+    for ko in sorted(fs):
+        if ko.endswith(".ko"):
+            src_abs = os.path.join(dp, ko)
+            src_rel = os.path.relpath(src_abs, ROOT_DIR).replace(os.sep, "/")
+            dst_rel = PKG + "/usb_net/ko/" + os.path.relpath(src_abs, ko_root).replace(os.sep, "/")
+            FILES.append((src_rel, dst_rel, 0o644))
 
 # The bundled PySDL2 (pure Python, system libSDL2 is on the image) goes along
 # so the Store's copy has its own menu even without PortMaster installed.

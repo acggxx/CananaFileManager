@@ -89,9 +89,15 @@ do_start() {
     pkill -f 'device_bridge.py' 2>/dev/null || true
     cleanup_legacy_test
 
-    [ -d /sys/module/libcomposite ] || insmod "$HERE/ko/libcomposite.ko" 2>/dev/null || true
-    [ -d /sys/module/u_ether ] || insmod "$HERE/ko/u_ether.ko" || { echo "insmod u_ether failed"; exit 1; }
-    [ -d /sys/module/usb_f_rndis ] || insmod "$HERE/ko/usb_f_rndis.ko" || { echo "insmod usb_f_rndis failed"; exit 1; }
+    # Pick kernel-matching bundled modules when a per-krelease subdirectory exists
+    KREL=$(uname -r)
+    KODIR="$HERE/ko"
+    if [ -d "$HERE/ko/$KREL" ] && [ -f "$HERE/ko/$KREL/usb_f_rndis.ko" ]; then
+        KODIR="$HERE/ko/$KREL"
+    fi
+    [ -d /sys/module/libcomposite ] || insmod "$KODIR/libcomposite.ko" 2>/dev/null || true
+    [ -d /sys/module/u_ether ] || insmod "$KODIR/u_ether.ko" || { echo "insmod u_ether failed ($KODIR)"; exit 1; }
+    [ -d /sys/module/usb_f_rndis ] || insmod "$KODIR/usb_f_rndis.ko" || { echo "insmod usb_f_rndis failed ($KODIR)"; exit 1; }
 
     remove_gadget_dir
 
