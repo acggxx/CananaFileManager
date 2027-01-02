@@ -1922,6 +1922,7 @@ def local_auto_request(data_root=None, roots=None, body=None):
         return {"ok": False, "error": "未找到本地 usrcheat.dat（请放到 %s）" % hint}
     scan = scan_payload(data_root, roots)
     tasks = []
+    confirm_items = []
     local_matched = installed = needs_confirm = 0
     for it in scan.get("items") or []:
         m = match_usrcheat(it.get("stem") or "", it.get("rom_code") or "", usr_db)
@@ -1933,6 +1934,22 @@ def local_auto_request(data_root=None, roots=None, body=None):
             continue
         if not m.get("auto"):
             needs_confirm += 1
+            confirm_items.append({
+                "root": it.get("root"),
+                "rel": it.get("rel"),
+                "name": it.get("name") or it.get("stem") or "",
+                "stem": it.get("stem") or "",
+                "match": {
+                    "cheat": m["cheat"],
+                    "label": m.get("label", ""),
+                    "method": m["method"],
+                    "score": m.get("score", 0),
+                    "auto": m.get("auto", False),
+                    "detail": m.get("detail", ""),
+                    "regions": m.get("regions", []),
+                    "source": m.get("source", "usrcheat"),
+                },
+            })
             continue
         task = dict(it)
         task["cheat"] = m["cheat"]
@@ -1951,7 +1968,8 @@ def local_auto_request(data_root=None, roots=None, body=None):
             total_roms, local_matched, installed)
         if needs_confirm:
             msg += "，%d 个需人工确认" % needs_confirm
-        return {"ok": True, "job": "", "total": 0, "counts": counts, "message": msg}
+        return {"ok": True, "job": "", "total": 0, "counts": counts,
+                "confirm_items": confirm_items, "message": msg}
     opts = {
         "fix_mch": bool(body.get("fix_mch", True)),
         "ensure_bananads": bool(body.get("ensure_bananads", True)),
@@ -1964,7 +1982,8 @@ def local_auto_request(data_root=None, roots=None, body=None):
         args=(jid, tasks, data_root, cheat_dir, mch_dir, system_dir, opts, usr_db),
         name="cfm-ndscheat-local-" + jid, daemon=True)
     th.start()
-    return {"ok": True, "job": jid, "total": len(tasks), "counts": counts}
+    return {"ok": True, "job": jid, "total": len(tasks), "counts": counts,
+            "confirm_items": confirm_items}
 
 
 # ---------- 应用任务（后台线程） ----------

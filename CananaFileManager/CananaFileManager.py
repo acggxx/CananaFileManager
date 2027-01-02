@@ -5265,6 +5265,19 @@ def ndscheat_import_ui_html():
 #ndsbox .ndslog{margin:10px 0 0;max-height:150px;overflow:auto;white-space:pre-wrap;background:#f4f7fa;border:1px solid #e2e8ef;border-radius:8px;padding:7px 9px;font:11.5px/1.55 ui-monospace,Consolas,monospace;color:#4a5a6a}
 #ndsbox .ndsres{margin-top:9px;font-size:13px;line-height:1.55;word-break:break-word;color:#2e7d32}
 #ndsbox .ndsres.err{color:#c0392b}
+#ndsbox .ndspend{margin-top:11px;border:1px solid #efc56e;background:#fffaf0;border-radius:9px;padding:10px;font-size:12.5px;color:#4a3a1a}
+#ndsbox .ndspendhd{font-weight:700;margin-bottom:6px;color:#8a5a00}
+#ndsbox .pitem{border-top:1px dashed #e5cf9f;padding:8px 0 4px}
+#ndsbox .pitem:first-child{border-top:0;padding-top:2px}
+#ndsbox .pname{font-weight:600;word-break:break-all}
+#ndsbox .psub{color:#6b5a3a;margin:2px 0 5px;word-break:break-all;line-height:1.5}
+#ndsbox .pcand{display:flex;gap:7px;align-items:flex-start;padding:6px 7px;margin:4px 0;border:1px solid #e5dcc8;background:#fff;border-radius:7px;cursor:pointer;line-height:1.45}
+#ndsbox .pcand input{margin-top:3px;flex:0 0 auto}
+#ndsbox .pcand .pl{font-weight:600;word-break:break-all;color:#2c3e50}
+#ndsbox .pcand .pm{font-size:11.5px;color:#7a6a4a;margin-top:1px}
+#ndsbox .pact{margin-top:6px;border:1px solid #d49a2a;background:#d49a2a;color:#fff;border-radius:7px;padding:6px 12px;font-size:12px;font-weight:600;cursor:pointer}
+#ndsbox .pact:disabled{opacity:.5;cursor:not-allowed}
+#ndsbox .pdone{color:#2e7d32;font-weight:600;margin-top:5px}
 #ndsbox .ndsacts{display:flex;justify-content:flex-end;margin-top:12px}
 #ndsbox .ndsacts button{border:1px solid #3a7bd5;background:#3a7bd5;color:#fff;border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;font-weight:600}
 #ndsbox .ndsacts button:disabled{opacity:.55;cursor:not-allowed}
@@ -5275,6 +5288,14 @@ html.dark #ndsbox .ndsprog{background:#26303b}
 html.dark #ndsbox .ndslog{background:#121820;border-color:#2a3644;color:#9fb0c2}
 html.dark #ndsbox .ndsres{color:#8bd49c}
 html.dark #ndsbox .ndsres.err{color:#ef8a80}
+html.dark #ndsbox .ndspend{background:#2a2418;border-color:#6b572b;color:#f1dfb8}
+html.dark #ndsbox .ndspendhd{color:#f0c36d}
+html.dark #ndsbox .pitem{border-top-color:#5b4a28}
+html.dark #ndsbox .psub{color:#d4c196}
+html.dark #ndsbox .pcand{background:#1f2630;border-color:#4a4334}
+html.dark #ndsbox .pcand .pl{color:#f2f4f7}
+html.dark #ndsbox .pcand .pm{color:#b9aa86}
+html.dark #ndsbox .pdone{color:#8bd49c}
 @media (max-width:520px){#ndsbox{padding:6px}#ndsbox .ndsw{max-height:96vh}}
 </style>
 <div id="ndsbox" role="dialog" aria-modal="true">
@@ -5286,6 +5307,7 @@ html.dark #ndsbox .ndsres.err{color:#ef8a80}
    <div class="ndsmeta"><span id="ndsStage">准备中…</span><span class="ndspct" id="ndsPct">0%</span></div>
    <pre class="ndslog" id="ndsLog" style="display:none"></pre>
    <div class="ndsres" id="ndsRes"></div>
+   <div class="ndspend" id="ndsPending" style="display:none"></div>
    <div class="ndsacts"><button id="ndsCheatDone" onclick="ndsCheatClose()" disabled>处理中…</button></div>
   </div>
  </div>
@@ -5319,6 +5341,92 @@ function res(t,err){
  var r=el('ndsRes'); if(!r)return;
  r.textContent=t||''; r.className='ndsres'+(err?' err':'');
 }
+function esc(s){
+ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
+  return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+ });
+}
+var PENDING=[],CAND_CACHE={};
+function clearPending(){
+ PENDING=[];CAND_CACHE={};
+ var box=el('ndsPending'); if(box){box.style.display='none';box.innerHTML=''}
+}
+function renderPending(items){
+ var box=el('ndsPending'); if(!box)return;
+ PENDING=items||[];CAND_CACHE={};
+ if(!PENDING.length){box.style.display='none';box.innerHTML='';return}
+ box.style.display='block';
+ var h='<div class="ndspendhd">⚠ '+PENDING.length+' 个 ROM 匹配置信度较低，请选择正确候选后点「确认并安装」：</div>';
+ PENDING.forEach(function(it,i){
+  var cur=it.match&&(it.match.label||it.match.cheat)||'无';
+  var sc=(it.match&&it.match.score!=null)?'（'+Math.round(Number(it.match.score)||0)+' 分）':'';
+  h+='<div class="pitem" id="ndsPi'+i+'"><div class="pname">'+esc(it.name||it.stem||it.rel)+'</div>'
+    +'<div class="psub">当前低置信匹配：'+esc(cur)+sc+'</div>'
+    +'<div class="pcands" id="ndsPc'+i+'">正在加载候选金手指…</div></div>';
+ });
+ box.innerHTML=h;
+ PENDING.forEach(function(it,i){loadPendingCands(it,i)});
+}
+function loadPendingCands(it,i){
+ var host=el('ndsPc'+i); if(!host)return;
+ var root=it.root||'card1';
+ fetch('/api/cheat/candidates?root='+encodeURIComponent(root)+'&rel='+encodeURIComponent(it.rel||''),{cache:'no-store'})
+  .then(function(r){return r.json()})
+  .then(function(j){
+   if(!j||!j.ok){host.innerHTML='<div class="psub">读取候选失败：'+esc((j&&j.error)||'未知错误')+'</div>';return}
+   var list=j.candidates||[];
+   if(!list.length){host.innerHTML='<div class="psub">没有找到可用候选金手指</div>';return}
+   CAND_CACHE[i]=list;
+   var h='';
+   list.slice(0,6).forEach(function(c,ci){
+    var sub=[];
+    if(c.method)sub.push(c.method);
+    if(c.score!=null)sub.push(Math.round(Number(c.score)||0)+' 分');
+    if(c.regions&&c.regions.length)sub.push('地区：'+c.regions.join(','));
+    if(c.code_count!=null)sub.push(c.code_count+' 条');
+    sub.push(c.auto?'高置信':'低置信');
+    h+='<label class="pcand"><input type="radio" name="ndsCand'+i+'" value="'+ci+'"'+(ci===0?' checked':'')+'>'
+      +'<span><div class="pl">'+esc(c.label||c.cheat||('候选 '+(ci+1)))+'</div><div class="pm">'+esc(sub.join(' · '))+'</div></span></label>';
+   });
+   h+='<button class="pact" id="ndsOk'+i+'" onclick="ndsConfirmCandidate('+i+')">确认并安装所选金手指</button>';
+   host.innerHTML=h;
+  })
+  .catch(function(err){host.innerHTML='<div class="psub">读取候选失败：'+esc((err&&err.message)||err)+'</div>'});
+}
+window.ndsConfirmCandidate=function(i){
+ var it=PENDING[i],host=el('ndsPc'+i),list=CAND_CACHE[i]||[];
+ if(!it||!host)return;
+ var sel=host.querySelector('input[name="ndsCand'+i+'"]:checked');
+ if(!sel){alert('请先选择一个候选金手指');return}
+ var cand=list[Number(sel.value)]; if(!cand)return;
+ var btn=el('ndsOk'+i); if(btn){btn.disabled=true;btn.textContent='正在安装…'}
+ var root=it.root||'card1';
+ var payload={items:[{root:root,rel:it.rel,cheat:cand.cheat||''}],fix_mch:true,ensure_bananads:true,overwrite:true};
+ fetch('/api/cheat/apply?root='+encodeURIComponent(root),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
+  .then(function(r){return r.json()})
+  .then(function(j){
+   if(!j||!j.ok){if(btn){btn.disabled=false;btn.textContent='确认并安装所选金手指'}alert('安装失败：'+((j&&j.error)||'未知错误'));return}
+   if(!j.job){host.innerHTML='<div class="pdone">✓ 已确认并安装：'+esc(cand.label||cand.cheat)+'</div>';return}
+   var tries=0;
+   function poll(){
+    fetch('/api/cheat/job?id='+encodeURIComponent(j.job),{cache:'no-store'})
+     .then(function(r){return r.json()})
+     .then(function(j2){
+      if(!j2||!j2.ok){tries++;if(tries<8){setTimeout(poll,700);return}host.innerHTML='<div class="psub">安装任务查询失败</div>';return}
+      if(j2.status==='running'){setTimeout(poll,600);return}
+      if(j2.status==='done'&&(j2.failed||0)===0&&(j2.written||0)>0){
+       host.innerHTML='<div class="pdone">✓ 已确认并安装：'+esc(cand.label||cand.cheat)+'</div>';
+      }else{
+       var lg=(j2.log||[]).slice(-2).join('；');
+       host.innerHTML='<div class="psub">安装未完成：'+esc(lg||('状态 '+j2.status+'，失败 '+(j2.failed||0)+' 个'))+'</div>';
+      }
+     })
+     .catch(function(){tries++;if(tries<8){setTimeout(poll,700);return}host.innerHTML='<div class="psub">安装任务查询中断</div>'});
+   }
+   setTimeout(poll,400);
+  })
+  .catch(function(err){if(btn){btn.disabled=false;btn.textContent='确认并安装所选金手指'}alert('安装失败：'+((err&&err.message)||err))});
+};
 function finish(txt,err){
  BUSY=false;
  var x=el('ndsCheatX'),d=el('ndsCheatDone'),b=el('ndsib');
@@ -5350,6 +5458,7 @@ window.ndsCheatPick=function(inp){
  if(d){d.disabled=true;d.textContent='处理中…'}
  if(b)b.disabled=true;
  res('');
+ clearPending();
  log('');
  var box=el('ndsbox'); if(box)box.classList.add('on');
  setPct(0,'正在上传 '+f.name+'（'+fmt(f.size)+'）…');
@@ -5383,7 +5492,10 @@ window.ndsCheatPick=function(inp){
     if(!j2.job){
      var msg='导入成功：'+(j.games||0)+' 个游戏 / '+(j.codes||0)+' 个游戏编号'+(j2.message?('\n'+j2.message):'');
      log((el('ndsLog').textContent||'')+'扫描结果：NDS ROM '+(c.total_roms||0)+' 个，本地库匹配 '+(c.local_matched||0)+' 个，已写入 '+(c.installed||0)+' 个');
-     finish(msg,false); return;
+     if(c.needs_confirm)msg+='\n下方有 '+(c.needs_confirm||(j2.confirm_items||[]).length)+' 个需人工确认，请选择候选后确认安装。';
+     finish(msg,false);
+     renderPending(j2.confirm_items||[]);
+     return;
     }
     log((el('ndsLog').textContent||'')+'扫描结果：NDS ROM '+(c.total_roms||0)+' 个，本地库匹配 '+(c.local_matched||0)+' 个，待转换写入 '+(j2.total||0)+' 个\n');
     setPct(76,'正在转换写入 '+j2.total+' 个金手指…');
@@ -5408,7 +5520,9 @@ window.ndsCheatPick=function(inp){
        if(j3.failed)msg+='，失败 '+j3.failed+' 个';
        if(j3.mch_fixed)msg+='；备份移除 .mch 冲突 '+j3.mch_fixed+' 个';
        if(j3.emulator_set)msg+='；设为 BananaDS 启动 '+j3.emulator_set+' 个';
+       if(c.needs_confirm)msg+='；'+(c.needs_confirm||(j2.confirm_items||[]).length)+' 个需人工确认（见下方）';
        if((j3.failed||0)>0)finish(msg,true); else finish(msg,false);
+       renderPending(j2.confirm_items||[]);
       })
       .catch(function(){tries++;if(tries<6){setTimeout(poll,1000);return}finish('金手指库已导入，但转换任务查询中断',true)});
     }

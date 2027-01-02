@@ -27,7 +27,7 @@ https://<掌机IP>:8444/    自签 TLS，首次点「高级 → 继续访问」
 - **商店管理**：在线读取 BananaLinux 仓库 `zjz1012/BananaLinux` 的 `china-edition` 分支（<https://github.com/zjz1012/BananaLinux/tree/china-edition>）的商店应用目录，一键安装 / 更新 / 卸载；同时管理掌机本地商店应用目录（含未收录的本地目录清理）；支持「📥 导入本地应用」与「🧩 导入 Ports」上传 ZIP（含多级目录与多级嵌套 ZIP，最多 4 层）直接安装并显示上传 / 解压进度条，新增「🎮 本地 Ports」页签查看 / 卸载卡上 Ports 游戏（图标自动识别、卸载无残留）
 - **传输**：多任务上传队列、4 MB 分片断点续传、暂停 / 继续 / 取消（网页与掌机下屏都能控制）、重名询问、传输中离页二次确认
 - **备份还原**：「一键备份配置 / 一键导入配置」，按卡打包 roms、金手指、着色器、存档等目录；导入支持「选择导入 / 全部导入」
-- **NDS 金手指**：文件管理工具栏「📥 导入配置」旁新增「📥 导入NDS金手指」，从电脑/手机浏览器选择本地 `usrcheat.dat` 上传到卡1 `/data/banana/usrcheat.dat` 并自动扫描转换写入 BananaDS `.cht`（支持 libretro/系统库回退）
+- **NDS 金手指**：文件管理工具栏「📥 导入配置」旁新增「📥 导入NDS金手指」，从电脑/手机浏览器选择本地 `usrcheat.dat` 上传到卡1 `/data/banana/usrcheat.dat` 并自动扫描转换写入 BananaDS `.cht`（支持 libretro/系统库回退；低置信匹配会在弹窗下方列出候选，选择后确认安装）
 - **掌机菜单**：SDL2 全屏菜单，双屏显示、二维码、电量、版本号、自动开服务、下屏实时传输 HUD、主机端防休眠（临时接管 `/run/banana/transfer.pid` 与 `game.pid`，合盖也不断连）、下屏署名「Power by acggxx」
 - **界面**：纯中文、深色主题、窄屏卡片布局
 

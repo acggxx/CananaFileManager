@@ -55,7 +55,7 @@
 
 ### NDS 金手指（BananaDS）
 
-- **入口**：文件管理工具栏「📥 导入配置」旁「📥 导入NDS金手指」；点击直接打开电脑或手机浏览器的文件选择器（不浏览掌机机内文件），选择本地 `usrcheat.dat` 后上传到卡1 `/data/banana/usrcheat.dat`（旧库自动备份 `.bak`），校验 R4 CheatCode 文件头后自动扫描卡上 NDS ROM 并转换写入 BananaDS `.cht`；接口 `POST /api/cheat/import`（请求体为文件原始字节）
+- **入口**：文件管理工具栏「📥 导入配置」旁「📥 导入NDS金手指」；点击直接打开电脑或手机浏览器的文件选择器（不浏览掌机机内文件），选择本地 `usrcheat.dat` 后上传到卡1 `/data/banana/usrcheat.dat`（旧库自动备份 `.bak`），校验 R4 CheatCode 文件头后自动扫描卡上 NDS ROM 并转换写入 BananaDS `.cht`；如有低置信匹配，弹窗下方会直接列出需人工确认的 ROM 和候选金手指，选择后点「确认并安装所选金手指」即可；接口 `POST /api/cheat/import`（请求体为文件原始字节）
 - **本地 usrcheat.dat 金手指库（优先）**：R4 CheatCode 格式，覆盖 6268 个游戏、47 万余条代码；优先读取 `/data/banana/usrcheat.dat`（其次 CFM 数据目录 `usrcheat.dat`、随包 `CananaFileManager/usrcheat.dat`），最后回退 `/data/drastic/usrcheat.dat`；按 NDS ROM 头部 `0x0C` 的 4 位游戏编号精确命中，再按标题相似度 + 地区 / 汉化版本选择条目，直接转换成 BananaDS 的 `.cht` 格式（`cheatN_desc / cheatN_code / cheatN_enable`，保留文件夹分组前缀与备注说明），写入 `/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM名>.cht`
 - **libretro / 系统库回退**：没有本地库匹配时，优先使用 BananaOS 系统只读库 `/usr/share/libretro/cheats/Nintendo - Nintendo DS`（4204 个，离线），缺失时按 BananaLinux 固定提交 `12c21cf79f1e` 从 libretro-database 下载（`gh-proxy.com` → `ghfast.top` → 直连 → jsDelivr）
 - **匹配规则**：精确同名 → 去 `(...)` / `[...]` 标签与地区后同名 → 中文 ROM 名经随包 `media_index.json.gz` 转成英文名 → 模糊匹配；同时优先正作金手指，避开系统库里同名改版 / 试玩 / 内嵌子标签的 `.cht`
