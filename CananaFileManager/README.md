@@ -1,12 +1,12 @@
-# CananaFileManager（CFM 纯中文独立版 · 1.2.2）
+# CananaFileManager（CFM 纯中文独立版 · 1.3.0）
 
 给掌机用的浏览器文件服务器与游戏管理台：同一个 Wi-Fi 下的电脑或手机浏览器里就能浏览、上传、下载掌机文件，不用数据线、不用 SMB 映射；内置游戏管理，识别 59 个平台的 ROM 并按名称匹配封面。纯 Python 3 标准库，一个文件，零依赖。跑在 BananaOS 上（Anbernic RG DS / RG DS Plus，RK3568），任何带 `python3` 的 Linux 也都能跑。
 
-本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.2.2，基于主线 2.6）。
+本仓库为纯中文独立版本：界面、脚本提示与文档只保留中文，图标文字为 CFM，版本号从 1.0.0 起算（当前 1.3.0，基于主线 2.6）。
 
 - **双端口**：`http://IP:8081/`（明文，更快、无证书提示）和 `https://IP:8444/`（自签 TLS）
 - **两个根**：卡1 `/data` 和 卡2 `/run/sd2`（插着才显示）
-- 分片上传断点续传 · 机内复制 / 移动 · 文件名搜索 · 整目录流式 ZIP64 · 深色主题 · 触屏卡片界面 · 一键备份 / 导入配置 · 游戏管理 · 商店管理 · 主题管理
+- 分片上传断点续传 · 机内复制 / 移动 · 文件名搜索 · 整目录流式 ZIP64 · 深色主题 · 触屏卡片界面 · 一键备份 / 导入配置 · 游戏管理 · NDS 金手指 · 商店管理 · 主题管理
 
 ---
 
@@ -52,6 +52,19 @@
 - 只接受 PNG / JPG（按文件内容嗅探），WebP 会提示先在电脑转换；不缩放不转码（掌机端无 Pillow，直接复制素材库原图）
 - 接口：`GET /api/media/sources`（检测素材源）、`GET /api/media/plan`（扫描并匹配，只读）、`POST /api/media/apply`（写入）
 
+### NDS 金手指（BananaDS）
+
+- **本地 usrcheat.dat 金手指库（优先）**：随包附带 `CananaFileManager/usrcheat.dat`（R4 CheatCode 格式，6268 个游戏、47 万余条代码）；优先读取卡上/自定义路径 `/data/banana/usrcheat.dat`（其次 CFM 数据目录 `usrcheat.dat`），找不到时使用随包库，最后回退 `/data/drastic/usrcheat.dat`；优先按 NDS ROM 头部 `0x0C` 的 4 位游戏编号精确命中，再按标题相似度 + 地区 / 汉化版本选择条目（同一游戏编号有多个汉化 / 改版条目时优先匹配标题且优先中文条目）；直接转换成 BananaDS 的 `.cht` 格式（`cheatN_desc / cheatN_code / cheatN_enable`，保留文件夹分组前缀与备注说明），写入 `/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM名>.cht`；ROM 无有效编号（如 `####` 或 7z）时按标题在本地库匹配
+- **一键本地搜索并转换**：页面「⚡ 一键本地搜索并转换」自动搜索两张卡 `roms` 内的全部 NDS ROM（读取 ROM 头部游戏编号），用本地 `usrcheat.dat` 匹配后直接把待安装的条目转换成 `.cht` 写入 `/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/`，无需手动输入关键词或逐个确认；后台任务显示进度/日志，已有同名 `.cht` 自动跳过
+- 页头「🧪 NDS 金手指」进入：自动扫描卡1 / 卡2 的 `roms/nds`（及 `NDS` 等别名目录、子目录）里的 `.nds / .dsi / .cia / .zip / .7z`，按 ROM 文件名（zip / 7z 按归档名，与 BananaDS 解包后的游戏名一致）匹配金手指
+- **匹配规则**：精确同名 → 去 `(...)` / `[...]` 标签与地区后同名（与 BananaOS 的 BananaDS `cheats.cpp` 逻辑一致）→ 中文 ROM 名经随包 `media_index.json.gz`（5117 条 NDS 中英对照）转成英文正式名再匹配 → 模糊匹配（低置信项标记「需确认」，可点「候选」人工挑选）；同时优先正作金手指，避开系统库里同名改版 / 试玩 / 内嵌子标签的 `.cht`
+- **来源与下载**：优先读取 BananaOS 系统只读库 `/usr/share/libretro/cheats/Nintendo - Nintendo DS`（4204 个，离线即可）；系统库没有或缺失时按 BananaLinux 固定提交 `12c21cf79f1e` 从 libretro-database 下载，优先走 `gh-proxy.com` → `ghfast.top` → 直连 → jsDelivr 镜像
+- **写入位置**：`/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM 文件名去扩展名>.cht`（BananaDS 实际读取的卡上目录）；以 ROM 名精确命名，BananaDS 按完全同名命中，兼容中文 ROM 名 / 汉化版 / 改版名，也避免被系统库里的改版金手指抢匹配
+- **解决金手指不生效的三种情况**：① BananaOS 默认 DS 模拟器是 SuperDrastic（DraStic 不读取 `.cht`）——页面可一键把默认模拟器或单个游戏改为 BananaDS（写入 `banana/settings.conf` 或 `banana/nds-per-game.conf`，安装时也可勾选「同时把游戏设为 BananaDS 启动」）；② `/data/bananads/cheats/<游戏名>.mch` 存在时 BananaDS 优先读 `.mch` 而忽略 `.cht`——安装时可自动备份为 `.mch.bak` 并移除（可单独「仅修复 .mch 冲突」）；③ 中文 / 汉化 ROM 名对不上 libretro 英文名——自动别名匹配后以 ROM 名命名 `.cht`
+- 支持勾选安装、逐项安装、候选选择、一键安装全部匹配（**本地 usrcheat.dat 自动匹配优先转换**，本地没有匹配到的再用 libretro / 系统库，本地 `.cht` 也没有时才连接网络镜像下载）、后台任务进度与日志（可停止）；接口：`GET /api/cheat/scan`、`GET /api/cheat/candidates`、`POST /api/cheat/apply`、`GET /api/cheat/job`、`POST /api/cheat/stop`、`POST /api/cheat/emulator`
+- 一键备份 / 导入配置的金手指分组同步修正：补上 BananaDS 实际使用的 `retroarch/retroarch/cheats`，导入时按该层级归类与恢复
+- 金手指文件名索引来自 libretro/libretro-database `cht/Nintendo - Nintendo DS` @ `12c21cf`（CC-BY-SA-4.0）；系统库路径与加载顺序参考 BananaLinux / BananaDS 实现；R4 CheatCode（usrcheat.dat）的解析与 `.cht` 转换在 `ndscheat.py` 中独立实现
+
 ### 商店管理
 
 - 页头「🛒 商店管理」（在「🎮 游戏管理」右侧）进入，分「🌐 在线商店 / 📦 本地应用 / 🎮 本地 Ports」三个标签
@@ -80,7 +93,7 @@
 **方式一：一键脚本（推荐）**
 
 ```sh
-tar xzf CananaFileManager-1.2.2.tar.gz -C /data
+tar xzf CananaFileManager-1.3.0.tar.gz -C /data
 sh /data/CananaFileManager/install.sh
 ```
 
@@ -94,7 +107,7 @@ sh stop.sh
 python3 CananaFileManager.py    # 或者前台直接跑
 ```
 
-**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.2.2` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
+**方式三：直接放根目录版**：`python3 tools/make-local-package.py 1.3.0` 打的整目录包，解压出来是一个 `CananaFileManager/` 文件夹（含 `libs/`、`fonts/`、证书、Ports 入口），整个丢到 `/data` 下就能 `sh start.sh`，不用装。
 
 ## 使用
 
@@ -146,6 +159,7 @@ https://<掌机IP>:8444/    ← 加密；首次会报「证书不安全」→ �
 
 ## 更新记录
 
+- **1.3.0**（CFM 纯中文独立版）— **新增「🧪 NDS 金手指」（BananaDS / melonDS）**：支持本地 `usrcheat.dat`（R4 CheatCode）金手指库（随包附带 `CananaFileManager/usrcheat.dat`，卡上 `/data/banana/usrcheat.dat` 优先，回退 `/data/drastic/usrcheat.dat`）：解析 6268 个游戏 / 47 万余条代码，按 ROM 头部 4 位游戏编号 + 标题/地区/汉化版本匹配，直接转成 BananaDS 的 `.cht` 格式写入对应 ROM 目录；新增「⚡ 一键本地搜索并转换」自动搜索卡上 roms 内全部 NDS ROM、用本地库匹配并直接把 .cht 转换写入相关文件夹；自动扫描两张卡的 NDS ROM（`roms/nds` 及别名目录、子目录、zip/7z），按 BananaDS 的规则（精确同名 → 去标签地区 → 中文 ROM 名经 `media_index.json.gz` 中英别名 → 模糊匹配）匹配 libretro-database 金手指；优先使用 BananaOS 系统自带库 `/usr/share/libretro/cheats/Nintendo - Nintendo DS`（4204 个，离线），缺失时按固定提交 `12c21cf79f1e` 经 `gh-proxy` / `ghfast` / 直连 / jsDelivr 在线下载；写入 BananaDS 实际读取的 `/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM名>.cht`（精确同名保证命中，并避开系统库里同名改版 `.cht` 抢匹配）；自动检测并修复金手指不生效的三个原因：① 默认模拟器 SuperDrastic（DraStic 不读 `.cht`）可一键切默认或单游戏为 BananaDS，② `/data/bananads/cheats/<游戏名>.mch` 优先于 `.cht` 可自动备份为 `.mch.bak` 并移除，③ 中文 ROM 名对不上英文金手指名；支持逐项 / 勾选 / 候选 / 一键批量安装、后台进度日志与停止；同步修正一键备份 / 导入配置的金手指路径，补上 `retroarch/retroarch/cheats` 并在导入时正确归类；新增 `ndscheat.py` 与 `nds_cheats_index.json.gz`（libretro-database 12c21cf 的 4204 个 NDS 金手指文件名索引）。
 - **1.2.2**（CFM 纯中文独立版）— **新增掌机端检查更新弹窗与商店管理首次进入自动刷新，修复本地 ZIP 导入把安装脚本当启动脚本的问题**：掌机端菜单打开时后台检查 GitHub 最新 Release，发现新版本自动弹窗提示（上屏版本号旁也可点「Start 检查更新」或按掌机 Start 键手动重查，当前已是最新时提示已是最新，网络失败不打扰正常使用；弹窗点「立即更新」会直接复用网页端商店的镜像下载链路，优先 gh-proxy / ghfast，失败再直连 GitHub，显示下载进度、自动校验安装并重启后台服务，完成后退出重开菜单即可）；网页端每次打开/重新登录后第一次进入商店管理会自动刷新一次商店列表（同一次网页会话内后续再进入不重复自动刷新，下次重新打开网页端继续刷新），刷新完成自动关闭进度弹窗并提示；本地应用 ZIP 导入不再把 `install.sh` 等安装/引导脚本当作应用目录标记或启动脚本，支持 `install.sh + apps/<id>/ + tiles/` 两段式包并只安装 `apps/` 里的真正应用，只有安装脚本时给出明确错误而不再生成一点就重跑安装的递归磁贴；同时并入国区内置应用（EasyPSP / EasyCast）版本识别补丁，在商店里显示「系统内置」并隐藏更新/卸载入口。
 - **1.2.1**（CFM 纯中文独立版）— **修复 LinkRom 在线服务刮削队列分叉导致超额扣费，新增同日重复刮削幂等保护与多重防重**：修复此前遇到「未匹配 / 服务器限流」时前端循环同时由内部 `next()` 与末尾 `.then()` 重复调度、导致 1 条任务链指数分叉成多条并行链重复请求同一 ROM 的严重问题（曾出现缺 21 个封面却进度涨到 65/21 并扣光 100 张每日额度）。现改为严格单链串行 Promise 队列（每条只由末尾统一调度下一步），进度与实际队列严格一致不超界；新增刮削会话 `session_id` 互斥（多标签页开启新任务会自动停止旧页面）；新增封面目录实时磁盘复查，默认「跳过已有封面」开启时本地已有封面的 ROM 直接跳过、不发请求到服务器；平台「缺 N 个」显示数与实际刮削队列统一按封面目标去重计算；同时配合服务端同日同 ROM 幂等扣费保护（同一设备当天重复拉取同一已刮封面不重复扣额度、满额后仍可重拉当天已刮封面）与「今日已刮复用·未重复扣额度」提示，即使跨版本旧客户端并发请求也不会重复扣费。
 - **1.2.0**（CFM 纯中文独立版）— **USB 有线兼容 BananaOS 0.8.3，多内核版本自包含自适应**：0.8.3 官方固件内核升级至 `7.2.15-banana`，其 OTG 配置关闭了 `USB_CONFIGFS`，导致原包内 `7.2.7-banana` 的 RNDIS 模块无法 `insmod`（报 `insmod u_ether failed`）。本版新增针对 `7.2.15-banana` 编译的`libcomposite.ko` / `u_ether.ko` / `usb_f_rndis.ko` 三件套，置于包内 `usb_net/ko/7.2.15-banana/`（原 0.8.1 `7.2.7-banana` 模块原样保留）；`usb_net.sh` 启动时按 `uname -r` 自动选用匹配的内核模块目录，网页端开关与下屏菜单「USB 有线」开关同时生效。修复全程仅加载包内自带模块到内存并操作 configfs，不写入 `/lib`、`/usr/lib` 等系统目录，不修改内核镜像与引导文件。已在 RG DS Plus 真机 0.8.3 实测：`usb0` 正常绑定 `10.7.0.1`，电脑自动获取 `10.7.0.x` 地址，`ping`、`http://10.7.0.1:8081/` 网页访问、SSH `10.7.0.1:22` 登录全部通过，开关停止/启动循环约 4.5 秒自动恢复连接；同时保持对 0.8.1 的兼容。

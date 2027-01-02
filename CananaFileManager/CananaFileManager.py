@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.1.0）。
+"""掌机浏览器文件服务器（零依赖，只用 Python 标准库；纯中文独立版 1.3.0）。
 
 Store 里的图标启动它（或在本目录 sh launch.sh / sh start.sh），同一 Wi-Fi 下手机或电脑
 打开 http://<掌机IP>:8081/ 即可；上传按 4 MB 分片，关掉页面再从原位置续传。
@@ -63,6 +63,11 @@ try:                      # 素材刮削（封面 / 实体卡带 / 卡带标签�
 except Exception:         # pragma: no cover
     _mediapage = None
 
+try:                      # NDS 金手指管理（BananaDS / melonDS）：独立模块
+    import ndscheat as _ndscheat
+except Exception:         # pragma: no cover
+    _ndscheat = None
+
 
 # ---------- 配置 ----------
 def _env_port(name, default):
@@ -96,7 +101,7 @@ PASSWORD = ""
 MAX_UPLOAD = 4 * 1024 * 1024 * 1024  # 4 GB
 CHUNK_MAX = 16 * 1024 * 1024        # 单个分片上限（前端用 4MB）
 CHUNK_READ = 256 * 1024             # 分片写盘时的读块大小
-APP_VERSION = "1.2.2"              # 版本号：与 menu.py VERSION / README / 发布包一致
+APP_VERSION = "1.3.0"              # 版本号：与 menu.py VERSION / README / 发布包一致
 
 # ---------- 文本文件在线打开 / 编辑 / 保存（txt / md / 配置等） ----------
 TEXT_EXTS = {
@@ -1518,9 +1523,9 @@ def backup_catalog(root_key, fresh=False):
             "items": rom_items,
         })
 
-    # 金手指
+    # 金手指（retroarch/retroarch/cheats 是 BananaDS 实际读取的卡上目录）
     cheats = ["bananads/cheats", "drastic/cheats", "drastic/usrcheat.dat",
-              "banana/cheats", "retroarch/cheats", "cheats"]
+              "banana/cheats", "retroarch/retroarch/cheats", "retroarch/cheats", "cheats"]
     for n in dirs:
         if "cheat" in n.lower() and n.lower() != "bananads":
             cheats.append(n)
@@ -1598,10 +1603,15 @@ def bk_import_classify(parts):
     sec = parts[1] if len(parts) >= 2 else ""
     low_sec = sec.lower()
     nested = top if top in ("banana", "bananads", "drastic", "retroarch", "anbernic", "superdrastic") else ""
-    # 金手指
-    if "cheat" in low_top or (nested and ("cheat" in low_sec or (top == "drastic" and low_sec == "usrcheat.dat"))):
-        item = (top + "/" + sec) if (nested and sec) else top
-        return "cheats", item, item
+    # 金手指（支持 retroarch/retroarch/cheats/... 这类多层目录）
+    if "cheat" in low_top:
+        return "cheats", top, top
+    if nested and sec:
+        for i in range(1, min(len(parts), 4)):
+            seg = parts[i].lower()
+            if "cheat" in seg or (top == "drastic" and seg == "usrcheat.dat"):
+                item = "/".join(parts[:i + 1])
+                return "cheats", item, item
     # 着色器
     if "shader" in low_top or (nested in ("banana", "retroarch", "drastic", "anbernic") and "shader" in low_sec):
         item = (top + "/" + sec) if (nested and sec) else top
@@ -2581,7 +2591,7 @@ html:not(.dark) .usbbar.off{background:#f8fafc;color:#475569;border-color:#cbd5e
 html:not(.dark) .usbbar .wbadge{background:#e2e8f0;color:#334155}
 html:not(.dark) .usbbar button.sec,html:not(.dark) .usbbar a.ubtn.sec{color:#334155;border-color:#94a3b8}
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><a class="root" href="@@LRLINK@@" title="LinkRom在线服务">🌐 LinkRom在线服务</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@CHEATLINK@@" title="NDS 金手指">🧪 NDS 金手指</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><a class="root" href="@@LRLINK@@" title="LinkRom在线服务">🌐 LinkRom在线服务</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
  id="ap" class="wk on" onclick="adaptToggle()" title="智能调速：开启时按 TF 卡甜点位自动控速，防缓存打满掉速；关闭则不限速直接写入（便于对比测速）">⚡ 智能调速：开</button><button id="bd" class="wk" onclick="bdOpen()" title="BananaDeck 双屏副屏：兼容电脑 exe / CFM / BFM，电脑 exe 在线自动优先">🖥 BananaDeck</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
@@ -4939,9 +4949,16 @@ function bkClassify(parts){
  }
  const sec=parts.length>=2?parts[1]:'',lowSec=sec.toLowerCase();
  const nested=(top==='banana'||top==='bananads'||top==='drastic'||top==='retroarch'||top==='anbernic'||top==='superdrastic')?top:'';
- if(lowTop.indexOf('cheat')>=0||(nested&&(lowSec.indexOf('cheat')>=0||(top==='drastic'&&lowSec==='usrcheat.dat')))){
-  const item=(nested&&sec)?(top+'/'+sec):top;
-  return ['cheats',item,item];
+ if(lowTop.indexOf('cheat')>=0)return ['cheats',top,top];
+ if(nested&&sec){
+  const lim=Math.min(parts.length,4);
+  for(let ci=1;ci<lim;ci++){
+   const seg=(parts[ci]||'').toLowerCase();
+   if(seg.indexOf('cheat')>=0||(lowTop==='drastic'&&seg==='usrcheat.dat')){
+    const item=parts.slice(0,ci+1).join('/');
+    return ['cheats',item,item];
+   }
+  }
  }
  if(lowTop.indexOf('shader')>=0||((nested==='banana'||nested==='retroarch'||nested==='drastic'||nested==='anbernic')&&lowSec.indexOf('shader')>=0)){
   const item=(nested&&sec)?(top+'/'+sec):top;
@@ -5353,6 +5370,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@LANGSW@@", lang_sw)
                .replace("@@HOMEHREF@@", "/?root=%s&p=" % urllib.parse.quote(root_key))
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
+               .replace("@@CHEATLINK@@", "/cheats?root=%s" % urllib.parse.quote(root_key))
                .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
                .replace("@@THEMELINK@@", "/themes?root=%s" % urllib.parse.quote(root_key))
                .replace("@@LRLINK@@", "/linkrom?root=%s" % urllib.parse.quote(root_key))
@@ -6255,19 +6273,21 @@ def _bd_unify_subpage_html(text, tab, root_key):
         rq = urllib.parse.quote(root_key)
         home_u = "/?root=%s" % rq
         lib_u = "/library?root=%s" % rq
+        cheat_u = "/cheats?root=%s" % rq
         store_u = "/store?root=%s" % rq
         theme_u = "/themes?root=%s" % rq
         lrs_u = "/linkrom?root=%s" % rq
         hdr = (hdr.replace("@@VERSION@@", APP_VERSION)
                   .replace("@@LANGSW@@", "")
                   .replace("@@LIBLINK@@", lib_u)
+                  .replace("@@CHEATLINK@@", cheat_u)
                   .replace("@@STORELINK@@", store_u)
                   .replace("@@THEMELINK@@", theme_u)
                   .replace("@@LRLINK@@", lrs_u))
         hdr = hdr.replace('<span class="libtag">📁 文件管理</span>',
                           '<a class="root" href="%s" title="文件管理">📁 文件管理</a>' % home_u, 1)
         _ap_on = _ap_init_on()
-        tab_u = {"lib": lib_u, "store": store_u, "theme": theme_u, "lrsvc": lrs_u}.get(tab)
+        tab_u = {"lib": lib_u, "cheat": cheat_u, "store": store_u, "theme": theme_u, "lrsvc": lrs_u}.get(tab)
         if tab_u:
             hdr, _n = re.subn(r'<a class="root" href="%s"[^>]*>(.*?)</a>' % re.escape(tab_u),
                               lambda mm: '<span class="libtag">%s</span>' % mm.group(1), hdr, count=1)
@@ -6882,6 +6902,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 _up_adapt_set_enabled(str(wants[0]).strip().lower() not in ("0", "false", "off", "no", ""))
             return self._json({"ok": True, "enabled": _up_adapt_is_enabled()})
 
+        # ---------- NDS 金手指：安装 / 停止 / 模拟器切换（请求体 JSON，上限 1 MB） ----------
+        if u.path in ("/api/cheat/apply", "/api/cheat/stop", "/api/cheat/emulator", "/api/cheat/local_auto"):
+            if _ndscheat is None:
+                return self._json({"ok": False, "error": "ndscheat module missing"}, 404)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n > (1 << 20):
+                self.close_connection = True
+                return self._json({"ok": False, "error": "请求体太大（上限 1 MB）"}, 413)
+            try:
+                body = json.loads(self.rfile.read(n).decode("utf-8")) if n > 0 else {}
+            except Exception:
+                return self._json({"ok": False, "error": "请求体不是合法 JSON"}, 400)
+            try:
+                res = _ndscheat.api_post(u.path, body, ROOTS)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json(res)
+
         if u.path.startswith("/api/lrsvc/"):
             if _lrsvc is None:
                 return self._json({"ok": False, "error": "linkrom_svc module missing"}, 404)
@@ -7411,6 +7452,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+
+        # ---------- NDS 金手指管理（BananaDS / melonDS）：页面 + 扫描 / 候选 / 后台任务接口 ----------
+        if u.path in ("/cheats", "/cheats/"):
+            if _ndscheat is None:
+                return self.send_error(404, "ndscheat module missing")
+            if root_path(root_key) is None:
+                for _k, _lz, _le, _p in ROOTS:
+                    if os.path.isdir(_p):
+                        root_key = _k
+                        break
+            try:
+                body = _bd_unify_subpage_html(_ndscheat.render_page(root_key, ROOTS), "cheat", root_key).encode("utf-8")
+            except Exception as e:
+                return self.send_error(500, "cheats render failed: %s" % e)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if u.path in ("/api/cheat/scan", "/api/cheat/candidates", "/api/cheat/job",
+                      "/api/cheat/state", "/api/cheat/local_search", "/api/cheat/local_scan"):
+            if _ndscheat is None:
+                return self._json({"ok": False, "error": "ndscheat module missing"}, 404)
+            try:
+                res = _ndscheat.api_get(u.path, q, ROOTS)
+            except Exception as e:
+                return self._json({"ok": False, "error": str(e)}, 500)
+            return self._json(res)
 
         # ---------- 游戏库（ROM 库助手，原型）：页面 + 掌机现状只读扫描 ----------
         if u.path in ("/library", "/library/"):
