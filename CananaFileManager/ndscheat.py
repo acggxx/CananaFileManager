@@ -12,8 +12,8 @@ BananaOS / BananaDS 的金手指规则（SuperDrastic/bananads/src/cheats.cpp）
 
 本模块的做法：
   - 扫描卡1 / 卡2 的 roms/nds（及别名目录）下的 .nds/.dsi/.cia/.zip/.7z；
-  - 优先匹配本地 usrcheat.dat（R4 CheatCode / DraStic 金手指库，/data/banana/usrcheat.dat 或
-    /data/drastic/usrcheat.dat）：按 ROM 头部游戏编号 + 标题/地区/版本选择条目，直接转换成 BananaDS 的
+  - 优先匹配本地 usrcheat.dat（R4 CheatCode / DraStic 金手指库，随包附带 CananaFileManager/usrcheat.dat，
+    卡上 /data/banana/usrcheat.dat 优先，回退 /data/drastic/usrcheat.dat）：按 ROM 头部游戏编号 + 标题/地区/版本选择条目，直接转换成 BananaDS 的
     .cht 格式（含文件夹分组前缀与备注），没有编号时按标题匹配；
   - 用系统镜像自带的 4204 个 .cht（离线）或随包的 nds_cheats_index.json.gz（在线下载索引）匹配；
   - 中文 ROM 名通过随包 media_index.json.gz 的 NDS 中英对照表转成英文名再匹配；
@@ -1003,16 +1003,19 @@ def _usr_candidates(data_root):
     env = os.environ.get("CFM_NDS_USRCHEAT")
     if env:
         out.append(env)
+    cdir = os.environ.get("CFM_DIR")
+    if cdir:
+        out.append(os.path.join(cdir, "usrcheat.dat"))
+    if data_root:
+        out.append(os.path.join(data_root, "banana", "usrcheat.dat"))
+    # 随包附带的本地金手指库（仓库内 CananaFileManager/usrcheat.dat）
+    out.append(os.path.join(BASE_DIR, "usrcheat.dat"))
     if data_root:
         out.extend([
-            os.path.join(data_root, "banana", "usrcheat.dat"),
             os.path.join(data_root, "drastic", "usrcheat.dat"),
             os.path.join(data_root, "drastic", "cheats", "usrcheat.dat"),
             os.path.join(data_root, "banana", "nds-usrcheat.dat"),
         ])
-    cdir = os.environ.get("CFM_DIR")
-    if cdir:
-        out.append(os.path.join(cdir, "usrcheat.dat"))
     seen = set()
     res = []
     for p in out:
