@@ -26,6 +26,7 @@
 - **多选批量**：勾上几行（或表头总开关），一次 ZIP 打包下载 / 复制 / 移动 / 删除
 - **整目录打包下载**：文件夹点「⬇ 下载」直接流式打成 ZIP64 传过来，不占掌机临时空间，支持 >4 GB
 - **一键备份 / 导入配置**：按卡打包 roms（可按机种勾选）、金手指、着色器、store、存档相关目录为 zip；导入分「选择导入」（先在本机浏览器解析 zip，按分组 / 条目勾选后再上传恢复）与「全部导入」（不读取压缩包，整包上传解压恢复全部内容）
+- **导入NDS金手指**：文件管理工具栏「📥 导入配置」旁新增「📥 导入NDS金手指」，点击直接打开电脑或手机浏览器的文件选择器（不浏览掌机机内文件），选择本地 `usrcheat.dat` 上传到卡1 `/data/banana/usrcheat.dat`（旧库自动备份 `.bak`），校验 R4 CheatCode 文件头后自动扫描卡上 NDS ROM 并转换写入 BananaDS `.cht`；接口 `POST /api/cheat/import`（请求体为文件原始字节）
 - **上传进度弹窗**：整体百分比、当前文件、已传 / 总大小、速度和剩余时间；宽 360px 且限制在视口内，当前文件名单独一行、所在子目录小字显示，各信息行固定预留高度，切文件时不跳动
 - **防休眠**：右上角「☕ 防休眠」点开弹窗可选倒计时 **10 分钟 / 20 分钟 / 30 分钟 / 不限时**，与掌机端共用开关状态并联动；同时保活掌机主机（服务端写 `/run/banana/transfer.pid`，合盖也不断连），并在 `https://` 下用 `navigator.wakeLock` 阻止这台设备空闲熄屏 / 锁屏；无操作或传输续期、到点自动关闭（不限时需手动关闭）；掌机菜单里 **Y 键**是主机端防休眠
 - **手机 / 触屏界面**：窗口窄于 760 px 时文件列表变成卡片，按钮加大，底部固定「⬆ 上传文件 / 📁 文件夹 / 📋 粘贴」
@@ -56,6 +57,7 @@
 
 - **本地 usrcheat.dat 金手指库（优先）**：随包附带 `CananaFileManager/usrcheat.dat`（R4 CheatCode 格式，6268 个游戏、47 万余条代码）；优先读取卡上/自定义路径 `/data/banana/usrcheat.dat`（其次 CFM 数据目录 `usrcheat.dat`），找不到时使用随包库，最后回退 `/data/drastic/usrcheat.dat`；优先按 NDS ROM 头部 `0x0C` 的 4 位游戏编号精确命中，再按标题相似度 + 地区 / 汉化版本选择条目（同一游戏编号有多个汉化 / 改版条目时优先匹配标题且优先中文条目）；直接转换成 BananaDS 的 `.cht` 格式（`cheatN_desc / cheatN_code / cheatN_enable`，保留文件夹分组前缀与备注说明），写入 `/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM名>.cht`；ROM 无有效编号（如 `####` 或 7z）时按标题在本地库匹配
 - **一键本地搜索并转换**：页面「⚡ 一键本地搜索并转换」自动搜索两张卡 `roms` 内的全部 NDS ROM（读取 ROM 头部游戏编号），用本地 `usrcheat.dat` 匹配后直接把待安装的条目转换成 `.cht` 写入 `/data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/`，无需手动输入关键词或逐个确认；后台任务显示进度/日志，已有同名 `.cht` 自动跳过
+- **从电脑 / 手机导入金手指库**：文件管理工具栏「📥 导入NDS金手指」直接选择电脑或手机上的 `usrcheat.dat` 上传，自动完成入库 + 扫描转换，无需先把文件拷到掌机再找路径
 - 页头「🧪 NDS 金手指」进入：自动扫描卡1 / 卡2 的 `roms/nds`（及 `NDS` 等别名目录、子目录）里的 `.nds / .dsi / .cia / .zip / .7z`，按 ROM 文件名（zip / 7z 按归档名，与 BananaDS 解包后的游戏名一致）匹配金手指
 - **匹配规则**：精确同名 → 去 `(...)` / `[...]` 标签与地区后同名（与 BananaOS 的 BananaDS `cheats.cpp` 逻辑一致）→ 中文 ROM 名经随包 `media_index.json.gz`（5117 条 NDS 中英对照）转成英文正式名再匹配 → 模糊匹配（低置信项标记「需确认」，可点「候选」人工挑选）；同时优先正作金手指，避开系统库里同名改版 / 试玩 / 内嵌子标签的 `.cht`
 - **来源与下载**：优先读取 BananaOS 系统只读库 `/usr/share/libretro/cheats/Nintendo - Nintendo DS`（4204 个，离线即可）；系统库没有或缺失时按 BananaLinux 固定提交 `12c21cf79f1e` 从 libretro-database 下载，优先走 `gh-proxy.com` → `ghfast.top` → 直连 → jsDelivr 镜像

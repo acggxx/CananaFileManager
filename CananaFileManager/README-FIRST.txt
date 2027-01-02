@@ -32,6 +32,7 @@ CananaFileManager 1.3.0 —— 直接放根目录版（CFM 纯中文独立版）
 - 金手指写入 BananaDS 实际读取的 /data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM名>.cht，精确同名保证命中，并避开系统库同名改版 .cht 抢匹配；「一键安装全部匹配」优先用本地 usrcheat.dat 转换写入，本地没有匹配到的再用 libretro / 系统库，仍缺失本地 .cht 时才连接网络下载；支持候选选择、批量安装、后台进度与停止。
 - 修复金手指不生效的三个原因：① 默认模拟器 SuperDrastic（DraStic 不读 .cht）可一键切默认或单游戏为 BananaDS；② /data/bananads/cheats/<游戏名>.mch 优先于 .cht，可自动备份为 .mch.bak 并移除；③ 中文 ROM 名对不上英文金手指名。
 - 一键备份/导入配置的金手指分组补上 retroarch/retroarch/cheats，导入时正确归类恢复。
+- 文件管理工具栏「导入配置」旁新增「📥 导入NDS金手指」：直接打开电脑/手机浏览器选择本地 usrcheat.dat（不选择掌机机内文件），上传到卡1 /data/banana/usrcheat.dat（旧库备份 .bak），校验后自动扫描并转换写入 BananaDS .cht 金手指。
 
 1.2.2 更新（基于 1.2.1）
 - 掌机菜单打开时自动检查 GitHub 最新版本，发现新版本弹窗提示；上屏版本号旁点「Start 检查更新」或按掌机 Start 键可手动重查；弹窗点「立即更新」直接走与网页端商店相同的镜像下载链路（gh-proxy → ghfast → 直连 GitHub），显示下载进度，自动校验安装、保留现有数据并重启后台服务，完成后退出重开菜单即可使用新版本。

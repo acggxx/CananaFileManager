@@ -26,7 +26,9 @@ import html
 import json
 import os
 import re
+import shutil
 import struct
+import tempfile
 import threading
 import time
 import unicodedata
@@ -55,6 +57,7 @@ MIRROR_PREFIXES = ("https://gh-proxy.com/", "https://ghfast.top/", "")
 ROM_EXTS_NDS = (".nds", ".dsi", ".cia", ".zip", ".7z")
 MAX_DOWNLOAD = 4 * 1024 * 1024
 MAX_LOCAL_READ = 8 * 1024 * 1024
+MAX_USRCHEAT_UPLOAD = 128 * 1024 * 1024   # 网页端导入 usrcheat.dat 上限 128 MB
 
 REGION_KEYS = (
     "USA", "Europe", "Japan", "Korea", "Germany", "France", "Spain", "Italy",
@@ -1254,6 +1257,99 @@ def usrcheat_meta(data_root):
     return {"found": True, "path": db["path"], "games": len(db["records"]),
             "codes": len(db["by_code"]), "size": db["size"],
             "mtime": db["mtime"], "hint": hint}
+
+
+def import_usrcheat_stream(rfile, length, roots=None, data_root=None):
+    """把网页端上传的 usrcheat.dat 流式写入 <data_root>/banana/usrcheat.dat。
+
+    先落到同目录临时文件并校验 R4 CheatCode 文件头，解析成功后才原子替换；
+    旧库会保留为 usrcheat.dat.bak，解析失败时自动回滚，不影响原有金手指库。
+    """
+    data_root = _data_root(roots, data_root)
+    try:
+        length = int(length or 0)
+    except (TypeError, ValueError):
+        length = 0
+    if length <= 0:
+        return {"ok": False, "error": "没有收到文件内容"}
+    if length > MAX_USRCHEAT_UPLOAD:
+        return {"ok": False, "error": "文件太大（上限 %d MB）" % (MAX_USRCHEAT_UPLOAD >> 20)}
+    dst_dir = os.path.join(data_root, "banana")
+    try:
+        os.makedirs(dst_dir, exist_ok=True)
+    except OSError as e:
+        return {"ok": False, "error": "无法创建目标目录：%s" % e}
+    dst = os.path.join(dst_dir, "usrcheat.dat")
+    backup = dst + ".bak"
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(dir=dst_dir, prefix=".usrcheat-import-", suffix=".tmp")
+        head = b""
+        got = 0
+        with os.fdopen(fd, "wb") as f:
+            while got < length:
+                b = rfile.read(min(256 * 1024, length - got))
+                if not b:
+                    break
+                if len(head) < len(USRCHEAT_MAGIC):
+                    head += b[:len(USRCHEAT_MAGIC) - len(head)]
+                f.write(b)
+                got += len(b)
+            try:
+                f.flush()
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        if got < length:
+            return {"ok": False, "error": "上传中断，请重试"}
+        if got < 0x110 or not head.startswith(USRCHEAT_MAGIC):
+            return {"ok": False, "error": "不是有效的 usrcheat.dat（缺少 R4 CheatCode 文件头）"}
+        had_old = os.path.isfile(dst)
+        backup_ok = False
+        if had_old:
+            try:
+                shutil.copyfile(dst, backup)
+                backup_ok = True
+            except OSError:
+                backup_ok = False
+        try:
+            os.replace(tmp, dst)
+            tmp = None
+        except OSError as e:
+            return {"ok": False, "error": "写入失败：%s" % e}
+        _USR_CACHE["key"] = None
+        _USR_CACHE["db"] = None
+        db = load_usrcheat(data_root)
+        if not db:
+            # 解析失败：回滚旧库（没有旧库就删除半成品，避免留下坏文件）
+            try:
+                if had_old and backup_ok and os.path.isfile(backup):
+                    shutil.copyfile(backup, dst)
+                elif not had_old:
+                    os.remove(dst)
+            except OSError:
+                pass
+            _USR_CACHE["key"] = None
+            _USR_CACHE["db"] = None
+            return {"ok": False, "error": "usrcheat.dat 里没有可识别的游戏金手指条目"}
+        meta = usrcheat_meta(data_root)
+        return {
+            "ok": True,
+            "path": dst,
+            "games": len(db["records"]),
+            "codes": len(db["by_code"]),
+            "size": meta.get("size", got),
+            "mtime": meta.get("mtime", 0),
+            "backup": backup if backup_ok else "",
+        }
+    except OSError as e:
+        return {"ok": False, "error": "导入失败：%s" % e}
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def read_rom_game_code(rom):

@@ -5247,6 +5247,181 @@ imModeUI();
     return css + html_ui + js.replace("__BKT__", json.dumps(bkt, ensure_ascii=False))
 
 
+# ---------- 文件管理工具栏「导入NDS金手指」：从电脑/手机选择 usrcheat.dat 上传并转换 ----------
+def ndscheat_import_ui_html():
+    return r"""<style>
+#ndsbox{position:fixed;inset:0;background:rgba(20,30,45,.5);display:none;align-items:center;justify-content:center;z-index:150;padding:10px}
+#ndsbox.on{display:flex}
+#ndsbox .ndsw{background:#fff;color:#1a2b3c;border-radius:12px;width:min(560px,100%);max-height:92vh;display:flex;flex-direction:column;box-shadow:0 18px 50px #0005;overflow:hidden}
+#ndsbox .ndshd{display:flex;align-items:center;justify-content:space-between;padding:12px 14px 8px;font-weight:700;font-size:15px}
+#ndsbox .ndsx{border:1px solid #ccd2da;background:#f4f7fa;color:#1a2b3c;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:14px}
+#ndsbox .ndsx:disabled{opacity:.45;cursor:not-allowed}
+#ndsbox .ndsb{padding:4px 14px 14px;overflow:auto;flex:1 1 auto;min-height:0}
+#ndsbox .ndsnote{font-size:12.5px;color:#5a6a7a;line-height:1.6;word-break:break-all}
+#ndsbox .ndsprog{display:block;height:11px;background:#e6ecf2;border-radius:6px;overflow:hidden;margin-top:12px}
+#ndsbox .ndsprog>div{height:100%;width:0;background:#3a7bd5;transition:width .15s linear}
+#ndsbox .ndsmeta{display:flex;gap:10px;align-items:center;margin-top:6px;font-size:12px;color:#5a6a7a;font-variant-numeric:tabular-nums}
+#ndsbox .ndspct{margin-left:auto;font-weight:700;color:#2f6ac0}
+#ndsbox .ndslog{margin:10px 0 0;max-height:150px;overflow:auto;white-space:pre-wrap;background:#f4f7fa;border:1px solid #e2e8ef;border-radius:8px;padding:7px 9px;font:11.5px/1.55 ui-monospace,Consolas,monospace;color:#4a5a6a}
+#ndsbox .ndsres{margin-top:9px;font-size:13px;line-height:1.55;word-break:break-word;color:#2e7d32}
+#ndsbox .ndsres.err{color:#c0392b}
+#ndsbox .ndsacts{display:flex;justify-content:flex-end;margin-top:12px}
+#ndsbox .ndsacts button{border:1px solid #3a7bd5;background:#3a7bd5;color:#fff;border-radius:8px;padding:8px 16px;font-size:13px;cursor:pointer;font-weight:600}
+#ndsbox .ndsacts button:disabled{opacity:.55;cursor:not-allowed}
+html.dark #ndsbox .ndsw{background:#1a212a;color:#eaf0f6}
+html.dark #ndsbox .ndsx{background:#222b36;border-color:#33404e;color:#cfe0f2}
+html.dark #ndsbox .ndsnote,html.dark #ndsbox .ndsmeta{color:#9fb0c2}
+html.dark #ndsbox .ndsprog{background:#26303b}
+html.dark #ndsbox .ndslog{background:#121820;border-color:#2a3644;color:#9fb0c2}
+html.dark #ndsbox .ndsres{color:#8bd49c}
+html.dark #ndsbox .ndsres.err{color:#ef8a80}
+@media (max-width:520px){#ndsbox{padding:6px}#ndsbox .ndsw{max-height:96vh}}
+</style>
+<div id="ndsbox" role="dialog" aria-modal="true">
+ <div class="ndsw">
+  <div class="ndshd"><span>📥 导入 NDS 金手指</span><button class="ndsx" id="ndsCheatX" onclick="ndsCheatClose()" title="关闭">✕</button></div>
+  <div class="ndsb">
+   <div class="ndsnote" id="ndsNote">从电脑或手机选择 <b>usrcheat.dat</b>（R4 CheatCode 金手指库），上传到卡1 <code>/data/banana/usrcheat.dat</code>，随后自动扫描卡上的 NDS ROM 并转换写入 BananaDS 的 <code>.cht</code> 金手指。</div>
+   <div class="ndsprog"><div id="ndsBar"></div></div>
+   <div class="ndsmeta"><span id="ndsStage">准备中…</span><span class="ndspct" id="ndsPct">0%</span></div>
+   <pre class="ndslog" id="ndsLog" style="display:none"></pre>
+   <div class="ndsres" id="ndsRes"></div>
+   <div class="ndsacts"><button id="ndsCheatDone" onclick="ndsCheatClose()" disabled>处理中…</button></div>
+  </div>
+ </div>
+</div>
+<input id="ndsCheatFile" type="file" accept=".dat,application/octet-stream" style="display:none" onchange="ndsCheatPick(this)">
+<script>
+(function(){
+var BUSY=false,FILE=null;
+function el(id){return document.getElementById(id)}
+function fmt(n){
+ n=Number(n||0);
+ if(n>=1073741824)return (n/1073741824).toFixed(2)+' GB';
+ if(n>=1048576)return (n/1048576).toFixed(1)+' MB';
+ if(n>=1024)return Math.round(n/1024)+' KB';
+ return n+' B';
+}
+function setPct(p,txt){
+ p=Math.max(0,Math.min(100,Math.round(p||0)));
+ var b=el('ndsBar'),q=el('ndsPct');
+ if(b)b.style.width=p+'%';
+ if(q)q.textContent=p+'%';
+ if(txt!=null){var s=el('ndsStage');if(s)s.textContent=txt}
+}
+function log(t){
+ var box=el('ndsLog'); if(!box)return;
+ box.style.display='block';
+ box.textContent=t||'';
+ box.scrollTop=box.scrollHeight;
+}
+function res(t,err){
+ var r=el('ndsRes'); if(!r)return;
+ r.textContent=t||''; r.className='ndsres'+(err?' err':'');
+}
+function finish(txt,err){
+ BUSY=false;
+ var x=el('ndsCheatX'),d=el('ndsCheatDone'),b=el('ndsib');
+ if(x)x.disabled=false;
+ if(d){d.disabled=false;d.textContent='关闭'}
+ if(b)b.disabled=false;
+ if(err){res(txt,true);setPct(0,'导入失败')}
+ else{res(txt,false);setPct(100,'完成')}
+ try{if(typeof st==='function')st(txt)}catch(e){}
+}
+window.ndsCheatOpen=function(){
+ if(BUSY)return;
+ var inp=el('ndsCheatFile'); if(!inp)return;
+ inp.value=''; inp.click();
+};
+window.ndsCheatClose=function(){
+ if(BUSY)return;
+ var box=el('ndsbox'); if(box)box.classList.remove('on');
+};
+window.ndsCheatPick=function(inp){
+ var f=inp.files&&inp.files[0]; if(!f)return;
+ inp.value='';
+ if(!f.size){alert('文件是空的：'+f.name);return}
+ if(f.size>128*1024*1024){alert('文件太大（'+fmt(f.size)+'），上限 128 MB');return}
+ if(BUSY)return;
+ FILE=f; BUSY=true;
+ var x=el('ndsCheatX'),d=el('ndsCheatDone'),b=el('ndsib');
+ if(x)x.disabled=true;
+ if(d){d.disabled=true;d.textContent='处理中…'}
+ if(b)b.disabled=true;
+ res('');
+ log('');
+ var box=el('ndsbox'); if(box)box.classList.add('on');
+ setPct(0,'正在上传 '+f.name+'（'+fmt(f.size)+'）…');
+ var xhr=new XMLHttpRequest();
+ xhr.open('POST','/api/cheat/import?root=card1&name='+encodeURIComponent(f.name),true);
+ xhr.setRequestHeader('Content-Type','application/octet-stream');
+ xhr.upload.onprogress=function(e){
+  if(!e.lengthComputable||!e.total)return;
+  var p=e.loaded/e.total*70;
+  setPct(p,'正在上传 '+fmt(e.loaded)+' / '+fmt(e.total)+' → 卡1 /data/banana/usrcheat.dat');
+ };
+ xhr.onerror=function(){finish('上传失败：网络错误或连接中断，请检查掌机连接后重试',true)};
+ xhr.onabort=function(){finish('上传已取消',true)};
+ xhr.onload=function(){
+  var j=null; try{j=JSON.parse(xhr.responseText)}catch(e){}
+  if(!j||!j.ok){
+   var m=(j&&j.error)||('导入失败（HTTP '+xhr.status+'）');
+   finish(m,true); return;
+  }
+  setPct(72,'金手指库已保存，正在扫描 NDS ROM 并转换…');
+  log('已导入 usrcheat.dat：'+(j.games||0)+' 个游戏 / '+(j.codes||0)+' 个游戏编号\n保存位置：'+(j.path||'/data/banana/usrcheat.dat')+'\n'+(j.backup?'旧库已备份为：'+j.backup+'\n':''));
+  var body={fix_mch:true,ensure_bananads:true,overwrite:true};
+  fetch('/api/cheat/local_auto?root=card1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+   .then(function(r){return r.json()})
+   .then(function(j2){
+    if(!j2||!j2.ok){
+     finish('金手指库已导入（'+(j.games||0)+' 个游戏），但自动转换失败：'+((j2&&j2.error)||'未知错误'),true);
+     return;
+    }
+    var c=j2.counts||{};
+    if(!j2.job){
+     var msg='导入成功：'+(j.games||0)+' 个游戏 / '+(j.codes||0)+' 个游戏编号'+(j2.message?('\n'+j2.message):'');
+     log((el('ndsLog').textContent||'')+'扫描结果：NDS ROM '+(c.total_roms||0)+' 个，本地库匹配 '+(c.local_matched||0)+' 个，已写入 '+(c.installed||0)+' 个');
+     finish(msg,false); return;
+    }
+    log((el('ndsLog').textContent||'')+'扫描结果：NDS ROM '+(c.total_roms||0)+' 个，本地库匹配 '+(c.local_matched||0)+' 个，待转换写入 '+(j2.total||0)+' 个\n');
+    setPct(76,'正在转换写入 '+j2.total+' 个金手指…');
+    var jid=j2.job, tries=0;
+    function poll(){
+     fetch('/api/cheat/job?id='+encodeURIComponent(jid),{cache:'no-store'})
+      .then(function(r){return r.json()})
+      .then(function(j3){
+       if(!j3||!j3.ok){tries++;if(tries<6){setTimeout(poll,800);return}finish('金手指库已导入，但转换任务查询失败：'+((j3&&j3.error)||'未知错误'),true);return}
+       var tot=Number(j3.total||0),done=Number(j3.done||0);
+       setPct(76+24*(tot?done/tot:0),'正在转换写入 .cht：'+done+' / '+tot+'…');
+       var lines=(j3.log||[]).slice(-6).join('\n');
+       var head='已导入 usrcheat.dat：'+(j.games||0)+' 个游戏 / '+(j.codes||0)+' 个游戏编号\n保存位置：'+(j.path||'/data/banana/usrcheat.dat')+'\n';
+       log(head+lines);
+       if(j3.status==='running'){setTimeout(poll,600);return}
+       if(j3.status==='cancelled'){
+        finish('重试已取消：写入 '+(j3.written||0)+' 个 .cht，跳过 '+(j3.skipped||0)+' 个，失败 '+(j3.failed||0)+' 个',true);
+        return;
+       }
+       var msg='导入并转换完成：'+done+' 个 NDS ROM 已处理，写入 '+(j3.written||0)+' 个 .cht';
+       if(j3.skipped)msg+='，跳过 '+j3.skipped+' 个';
+       if(j3.failed)msg+='，失败 '+j3.failed+' 个';
+       if(j3.mch_fixed)msg+='；备份移除 .mch 冲突 '+j3.mch_fixed+' 个';
+       if(j3.emulator_set)msg+='；设为 BananaDS 启动 '+j3.emulator_set+' 个';
+       if((j3.failed||0)>0)finish(msg,true); else finish(msg,false);
+      })
+      .catch(function(){tries++;if(tries<6){setTimeout(poll,1000);return}finish('金手指库已导入，但转换任务查询中断',true)});
+    }
+    setTimeout(poll,500);
+   })
+   .catch(function(err){finish('金手指库已导入，但自动转换请求失败：'+((err&&err.message)||err),true)});
+ };
+ xhr.send(f);
+};
+})();
+</script>"""
+
+
 def render_index(root_key, rel, entries, msg="", app=False):
     roots_html = ""
     relclean = (rel or "").strip("/")
@@ -5353,6 +5528,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
     lang_sw = ""
     bk_btns = ('<button id="bkb" onclick="bkOpen(\'exp\')" title="%s">💾 %s</button>'
                '<button id="bki" onclick="bkOpen(\'imp\')" title="%s">📥 %s</button>'
+               '<button id="ndsib" onclick="ndsCheatOpen()" title="从电脑或手机选择 usrcheat.dat 金手指库，上传到卡1 /data/banana/usrcheat.dat 并自动转换为 NDS 金手指">📥 导入NDS金手指</button>'
                % ("一键备份配置：选择卡和内容，打包成 zip 下载",
                   "备份配置",
                   "一键导入配置：选择备份 zip 并恢复到卡里",
@@ -5381,7 +5557,7 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace('id="ap" class="wk on"', 'id="ap" class="%s"' % ("wk on" if _ap_init_on() else "wk"))
                .replace(">⚡ 智能调速：开</button>", ">⚡ 智能调速：" + ("开" if _ap_init_on() else "关") + "</button>")
                .replace("var AP_ON=true, AP_INFLIGHT=false", "var AP_ON=" + ("true" if _ap_init_on() else "false") + ", AP_INFLIGHT=false")
-               .replace("</body></html>", backup_ui_html() + (_lrsvc.main_identity_widget_html() if _lrsvc is not None else "") + "</body></html>"))
+               .replace("</body></html>", backup_ui_html() + ndscheat_import_ui_html() + (_lrsvc.main_identity_widget_html() if _lrsvc is not None else "") + "</body></html>"))
 
 
 # ---------- USB 有线连接（RNDIS USB 网卡）：无线 + 有线双轨传输、网页状态提示 ----------
@@ -6901,6 +7077,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if wants:
                 _up_adapt_set_enabled(str(wants[0]).strip().lower() not in ("0", "false", "off", "no", ""))
             return self._json({"ok": True, "enabled": _up_adapt_is_enabled()})
+
+        # ---------- NDS 金手指库上传导入：请求体为 usrcheat.dat 原始字节 ----------
+        if u.path == "/api/cheat/import":
+            if _ndscheat is None:
+                return self._json({"ok": False, "error": "ndscheat module missing"}, 404)
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if n <= 0:
+                return self._json({"ok": False, "error": "没有收到文件内容"}, 400)
+            lim = getattr(_ndscheat, "MAX_USRCHEAT_UPLOAD", 128 << 20)
+            if n > lim:
+                self.close_connection = True
+                return self._json({"ok": False, "error": "文件太大（%s，上限 %s）" % (
+                    human_size(n), human_size(lim))}, 413)
+            try:
+                res = _ndscheat.import_usrcheat_stream(self.rfile, n, ROOTS)
+            except Exception as e:
+                return self._json({"ok": False, "error": "导入失败：%s" % e}, 500)
+            return self._json(res, 200 if res.get("ok") else 400)
 
         # ---------- NDS 金手指：安装 / 停止 / 模拟器切换（请求体 JSON，上限 1 MB） ----------
         if u.path in ("/api/cheat/apply", "/api/cheat/stop", "/api/cheat/emulator", "/api/cheat/local_auto"):
