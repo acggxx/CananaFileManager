@@ -437,7 +437,7 @@ def _fetch(url, timeout=15, limit=8 << 20):
     for extra in (["-4"], []):
         try:
             r = subprocess.run(
-                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.2.1"] + extra + [url],
+                ["curl", "-fsSL", "--max-time", str(timeout), "-A", "CananaFileManager/1.2.2"] + extra + [url],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout + 6,
             )
             if r.returncode == 0 and r.stdout:
@@ -724,6 +724,18 @@ APPS_MANIFEST = os.path.join(CACHE_DIR, "imported-apps.json")
 PORTS_MANIFEST = os.path.join(CACHE_DIR, "imported-ports.json")
 _PORT_HELPER_RE = re.compile(r"^(install|uninstall|setup|build|make|remove|stop)[-_a-z0-9]*\.sh$", re.I)
 _APP_HELPER_SH = ("start.sh", "stop.sh")
+# 安装/引导脚本：不能被当作应用目录标记，更不能被选成磁贴启动脚本（否则一点磁贴就重跑安装，甚至自递归）。
+_APP_BOOTSTRAP_RE = re.compile(r"^(install|uninstall|setup|build|make|remove|stop)[-_a-z0-9]*\.sh$", re.I)
+
+
+def _is_app_bootstrap_sh(name):
+    low = os.path.basename(str(name or "")).strip().lower()
+    return bool(low) and (low == "stop.sh" or bool(_APP_BOOTSTRAP_RE.match(low)))
+
+
+def _is_app_helper_sh(name):
+    low = os.path.basename(str(name or "")).strip().lower()
+    return low in _APP_HELPER_SH or _is_app_bootstrap_sh(low)
 
 
 def _manifest_load(path):
@@ -1085,9 +1097,29 @@ def _app_candidate_reason(d):
     except OSError:
         return ""
     for n in names:
-        if n.lower().endswith(".sh") and not n.startswith(".") and os.path.isfile(os.path.join(d, n)):
+        if (n.lower().endswith(".sh") and not n.startswith(".")
+                and not _is_app_bootstrap_sh(n)
+                and os.path.isfile(os.path.join(d, n))):
             return "sh"
     return ""
+
+
+def _is_two_stage_app_root(d):
+    """两段式安装包根（根目录 install.sh + apps/ + tiles/）：apps/ 里才是真正应用。"""
+    apps_dir = os.path.join(d, "apps")
+    if not os.path.isdir(apps_dir):
+        return False
+    if os.path.isdir(os.path.join(d, "tiles")):
+        return True
+    try:
+        for n in os.listdir(d):
+            p = os.path.join(d, n)
+            if (n.lower().endswith(".sh") and not n.startswith(".")
+                    and os.path.isfile(p) and _is_app_bootstrap_sh(n)):
+                return True
+    except OSError:
+        pass
+    return False
 
 
 def _find_app_candidates(root):
@@ -1095,6 +1127,21 @@ def _find_app_candidates(root):
 
     def walk(d, depth):
         if depth > 6:
+            return
+        # 两段式安装包（install.sh 引导 + apps/<id>/ + tiles/<tile>.sh）：
+        # 只从 apps/ 里找应用，绝不把根目录（install.sh）或 tiles/ 磁贴脚本误当应用。
+        if _is_two_stage_app_root(d):
+            apps_dir = os.path.join(d, "apps")
+            try:
+                app_subs = sorted(os.listdir(apps_dir))
+            except OSError:
+                app_subs = []
+            for n in app_subs:
+                if n.startswith(".") or n in ("__MACOSX", "__pycache__"):
+                    continue
+                p = os.path.join(apps_dir, n)
+                if os.path.isdir(p) and not os.path.islink(p):
+                    walk(p, depth + 1)
             return
         if _app_candidate_reason(d):
             cands.append(d)
@@ -1105,6 +1152,8 @@ def _find_app_candidates(root):
             return
         for n in subs:
             if n.startswith(".") or n in ("__MACOSX", "__pycache__"):
+                continue
+            if n.lower() == "tiles":
                 continue
             p = os.path.join(d, n)
             if os.path.isdir(p) and not os.path.islink(p):
@@ -1170,7 +1219,7 @@ def _find_app_launch(d, name, ident, aj):
     for cand in (menu.get("launch"), pkg.get("launch"), "launch.sh", "start.sh"):
         if isinstance(cand, str) and cand:
             r = cand.replace("\\", "/").lstrip("./")
-            if ".." not in r.split("/"):
+            if ".." not in r.split("/") and not _is_app_bootstrap_sh(r):
                 p = os.path.join(d, *r.split("/"))
                 if os.path.isfile(p):
                     return r
@@ -1181,13 +1230,13 @@ def _find_app_launch(d, name, ident, aj):
         shs = []
     lowered = {n.lower(): n for n in shs}
     for key in (_safe_tile_stem(name).lower() + ".sh", ident + ".sh"):
-        if key in lowered:
+        if key in lowered and not _is_app_helper_sh(lowered[key]):
             return lowered[key]
-    real = [n for n in shs if n.lower() not in _APP_HELPER_SH]
+    real = [n for n in shs if not _is_app_helper_sh(n)]
     if real:
         return real[0]
-    if shs:
-        return shs[0]
+    # 只剩 install.sh / stop.sh 等安装引导脚本时没有可用启动脚本：
+    # 绝不回退把它们当启动脚本，否则一点磁贴就会重跑安装甚至递归。
     return ""
 
 
@@ -1230,9 +1279,12 @@ def _install_local_app(cand_dir, hint_name, notes):
     if not ID_RE.match(ident):
         return {"ok": False, "kind": "app", "name": disp, "id": ident, "error": "应用名无法生成合法目录名"}
     launch = _find_app_launch(cand_dir, disp, ident, aj)
+    if launch and _is_app_bootstrap_sh(launch):
+        return {"ok": False, "kind": "app", "name": disp, "id": ident,
+                "error": "启动脚本 %s 是安装/引导脚本，不能当作应用启动脚本" % os.path.basename(launch)}
     if not launch:
         return {"ok": False, "kind": "app", "name": disp, "id": ident,
-                "error": "没有找到启动脚本（需要 launch.sh / <名称>.sh 等）"}
+                "error": "没有找到可用的启动脚本（install.sh 等安装/引导脚本不能当作启动脚本；需要 launch.sh / <名称>.sh 等）"}
     version = _read_version_of(cand_dir) or str(aj.get("version") or "").strip()
     target = os.path.join(APPS_DIR, ident)
     is_self = os.path.realpath(target) == os.path.realpath(SELF_DIR)
@@ -2005,6 +2057,9 @@ def _mirrors_for(url):
 def _fetch_releases(repo):
     """GitHub releases 列表：先走镜像 API，不通再直连；返回 (list, 来源标签) 或 (None, '')。"""
     api = API_TEMPLATE.format(repo=repo)
+    if api.startswith("http://") or api.startswith("https://"):
+        # 和刷新目录一样追加 cb 时间戳，避免 gh-proxy 缓存旧 releases 挡住刚发布的新版
+        api += ("&" if "?" in api else "?") + "cb=%d" % int(time.time())
     cands = [("镜像 " + host, prefix + api) for host, prefix in _mirrors_for(api)] + [("直连", api)]
     for label, url in cands:
         body = _fetch(url, timeout=20, limit=4 << 20)
@@ -3019,7 +3074,7 @@ html.dark header .wk.onwarn{background:#4a3a0f;border-color:#6b5416;color:#ffe9b
 </div>
 <div id="toast"></div>
 <script>
-var DATA=null, TAB='online', FILTER='all', QRY='', JOB=null, POLL_T=null, ELAP_T=null, CF_CB=null, DETAIL_ID='';
+var DATA=null, TAB='online', FILTER='all', QRY='', JOB=null, POLL_T=null, ELAP_T=null, CF_CB=null, DETAIL_ID='', AUTO_JOB=false;
 var ESC={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 function e(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return ESC[c]})}
 function $(id){return document.getElementById(id)}
@@ -3404,18 +3459,24 @@ function jobTitle(j){
 function doRefresh(){
  if(!DATA||!DATA.cli){ toast(DATA&&DATA.cli_error?DATA.cli_error:'没有找到 BananaOS 商店管理器'); return; }
  if(JOB&&JOB.state==='running'){ toast('已有商店任务正在进行，请等它结束'); return; }
- runAction('refresh','','');
+ runAction('refresh','','',false);
+}
+function doAutoRefresh(){
+ if(!DATA||!DATA.cli){ toast(DATA&&DATA.cli_error?DATA.cli_error:'没有找到 BananaOS 商店管理器'); return; }
+ if(JOB&&JOB.state==='running'){ toast('已有商店任务正在进行，请等它结束'); return; }
+ runAction('refresh','','',true);
 }
 function act(action, id, ev){
  if(ev) ev.stopPropagation();
  var a=findApp(id); var name=a?a.name:id;
- runAction(action, id, name);
+ runAction(action, id, name, false);
 }
-function runAction(action, id, name){
+function runAction(action, id, name, auto){
  jget('/api/store/run?action='+encodeURIComponent(action)+(id?'&id='+encodeURIComponent(id):'')).then(function(r){
-  if(!r.ok){ toast(r.error||'无法开始操作'); return; }
+  if(!r.ok){ AUTO_JOB=false; toast(r.error||'无法开始操作'); return; }
+  AUTO_JOB=!!auto;
   JOB=r.job; showJob(); startElapsed(); pollJob(); renderStats();
- }).catch(function(err){ toast('请求失败：'+err); });
+ }).catch(function(err){ AUTO_JOB=false; toast('请求失败：'+err); });
 }
 function showJob(){
  $('jobMask').classList.add('on');
@@ -3512,6 +3573,16 @@ function pollJob(){
    if(JOB.state==='running'){ pollJob(); }
    else {
     if(prevState==='running'||prevState==='') load(false);
+    if(AUTO_JOB){
+     if(JOB.state==='done'){
+      var aj=JOB; AUTO_JOB=false;
+      setTimeout(function(){
+       if(JOB&&JOB.id===aj.id&&JOB.state==='done'){ closeJob(); toast('商店列表已更新'); }
+      }, 350);
+     } else {
+      AUTO_JOB=false;
+     }
+    }
    }
   }).catch(function(){ POLL_T=setTimeout(pollJob,1500); });
  }, 750);
@@ -3703,7 +3774,19 @@ function awInit(){
 
 
 /* ---------- 启动 ---------- */
-load(true);
+function autoRefreshFirstVisit(){
+ // 每次打开/重新登录网页端后的第一次进入商店管理：自动刷新一次商店列表；
+ // 同一次网页会话内后续再进入（切回文件/游戏/主题再回来）不再自动刷新；下次重新打开网页端再刷新。
+ var key='cfm_store_auto_refreshed';
+ try{ if(sessionStorage.getItem(key)==='1') return; }catch(err){}
+ function mark(){ try{ sessionStorage.setItem(key,'1'); }catch(err){} }
+ if(!DATA){ mark(); return; }
+ if(!DATA.cli){ mark(); return; }
+ if(JOB&&JOB.state==='running'){ mark(); return; }
+ mark();
+ doAutoRefresh();
+}
+load(true).then(autoRefreshFirstVisit);
 
 awInit();
 </script>

@@ -47,7 +47,8 @@ except Exception:
 # 在 CFM_DIR（Store 包指向自己的 data/，Ports/本地包默认就是这一目录）。
 _HERE = os.path.dirname(os.path.abspath(__file__))
 D = _HERE
-LOG = (os.environ.get("CFM_DIR") or _HERE) + "/menu.log"
+CFM_STATE_DIR = os.environ.get("CFM_DIR") or _HERE
+LOG = CFM_STATE_DIR + "/menu.log"
 
 # ---- 让 sdl2 找得到：包内优先，其次 PortMaster，最后系统 ----
 for _p in (
@@ -80,7 +81,153 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.2.1"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.2.2"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+
+# ---- 掌机端检查更新（GitHub Releases；镜像优先，直连兜底，后台线程执行不卡 UI） ----
+UPDATE_REPO = "acggxx/CananaFileManager"
+UPDATE_API_BASE = "https://api.github.com/repos/%s/releases/latest" % UPDATE_REPO
+UPDATE_ATOM_URL = "https://github.com/%s/releases.atom" % UPDATE_REPO
+UPDATE_MIRRORS = ("https://gh-proxy.com/", "https://ghfast.top/")
+
+
+def _norm_ver(v):
+    """规范化版本号：'v1.2.2' / '1.2.2' -> '1.2.2'；解析不出返回空串。"""
+    s = str(v or "").strip()
+    m = re.match(r"^[vV]?(\d+(?:\.\d+){0,3})(?:[-+].*)?$", s)
+    if m:
+        return m.group(1)
+    m = re.search(r"(\d+(?:\.\d+){1,3})", s)
+    return m.group(1) if m else ""
+
+
+def _version_tuple(v):
+    s = _norm_ver(v)
+    if not s:
+        return ()
+    return tuple(int(x) for x in s.split("."))
+
+
+def _is_newer_version(latest, current=None):
+    """latest 是否比当前版本新（语义化数字比较，缺位补 0）。"""
+    a = _version_tuple(latest)
+    b = _version_tuple(VERSION if current is None else current)
+    if not a or not b:
+        return False
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
+
+
+def _update_http_get(url, timeout=5):
+    """取更新检查用的短响应：优先 curl（-4 IPv4，掌机 TLS 更稳），失败退回 urllib。"""
+    if not url:
+        return None
+    try:
+        cp = subprocess.run(
+            ["curl", "-fsSL", "-4", "--connect-timeout", "3",
+             "--max-time", str(timeout), "-A", "CananaFileManager/" + VERSION, url],
+            capture_output=True, timeout=timeout + 2)
+        if cp.returncode == 0 and cp.stdout:
+            return cp.stdout[:262144]
+    except Exception:
+        pass
+    try:
+        req = urllib.request.Request(url, headers={
+            "User-Agent": "CananaFileManager/" + VERSION,
+            "Accept": "application/vnd.github+json, application/json, */*",
+        })
+        with _HTTP.open(req, timeout=timeout) as r:
+            return r.read(262144)
+    except Exception:
+        return None
+
+
+def _latest_release_version(timeout=5):
+    """返回 GitHub 最新 Release 的版本号（不含 v）；全部源失败返回空串。"""
+    nonce = int(time.time())
+    api = UPDATE_API_BASE + "?cb=%d" % nonce
+    api_urls = ["https://gh-proxy.com/" + api, api, "https://ghfast.top/" + api]
+    for u in api_urls:
+        b = _update_http_get(u, timeout=timeout)
+        if not b:
+            continue
+        try:
+            d = json.loads(b.decode("utf-8", "replace"))
+        except Exception:
+            continue
+        if isinstance(d, list):
+            d = d[0] if d else {}
+        if isinstance(d, dict):
+            ver = _norm_ver(d.get("tag_name") or d.get("name") or "")
+            if ver:
+                return ver
+    # API 被限流/超时时退回 GitHub Releases Atom 订阅（同样优先镜像），解析第一条 release 的 tag
+    atom_urls = ["https://gh-proxy.com/" + UPDATE_ATOM_URL, UPDATE_ATOM_URL,
+                 "https://ghfast.top/" + UPDATE_ATOM_URL]
+    for u in atom_urls:
+        b = _update_http_get(u, timeout=timeout)
+        if not b:
+            continue
+        m = (re.search(rb"tag:github\.com,2008:Repository/\d+/tag/([^<\s]+)", b)
+             or re.search(rb"/releases/tag/([^\"<\s]+)", b))
+        if m:
+            ver = _norm_ver(m.group(1).decode("utf-8", "replace"))
+            if ver:
+                return ver
+    return ""
+
+
+def _local_store_json(path, timeout=10):
+    """调用本机 CFM 服务里的商店接口（与网页端同源：下载走 store.py 的 gh-proxy/ghfast 镜像逻辑）。"""
+    req = urllib.request.Request(
+        "http://127.0.0.1:%d%s" % (HTTP_PORT, path),
+        headers={"User-Agent": "CananaFileManager/" + VERSION},
+    )
+    with _HTTP.open(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "replace"))
+
+
+def _installed_disk_version(app_dir=None):
+    """读磁盘上的当前版本：优先 VERSION 文件，退回 CananaFileManager.py 的 APP_VERSION。"""
+    d = app_dir or _HERE
+    try:
+        with open(os.path.join(d, "VERSION"), encoding="utf-8") as f:
+            v = _norm_ver(f.read().strip())
+        if v:
+            return v
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(d, "CananaFileManager.py"), encoding="utf-8", errors="replace") as f:
+            head = f.read(65536)
+        m = re.search(r"APP_VERSION\s*=\s*[\"']([0-9]+(?:\.[0-9]+)*)[\"']", head)
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def _restart_cfm_service(app_dir=None, timeout=10):
+    """更新完包文件后用包内 stop.sh / start.sh 重启 CFM 后台服务（只动 CFM 自身，不改系统目录）。"""
+    app = app_dir or _HERE
+    env = dict(os.environ)
+    env["CFM_DIR"] = CFM_STATE_DIR
+    env["CFM_HTTP_PORT"] = str(HTTP_PORT)
+    env["CFM_HTTPS_PORT"] = str(HTTPS_PORT)
+    try:
+        subprocess.run(["sh", os.path.join(app, "stop.sh")], cwd=app, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+        time.sleep(1.0)
+        subprocess.run(["sh", os.path.join(app, "start.sh")], cwd=app, env=env,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25)
+    except Exception as e:
+        return False, str(e)
+    t0 = time.time()
+    while time.time() - t0 < max(3.0, timeout):
+        if running():
+            return True, ""
+        time.sleep(0.3)
+    return False, "新版本服务没有在端口 %d 上就绪" % HTTP_PORT
 
 
 def log(m):
@@ -531,12 +678,13 @@ def date_text(tm):
 
 
 # retrogame_joypad 的按钮编号来自 PortMaster/gamecontrollerdb.txt：
-#   190000004b4800000111000000010000,retrogame_joypad,a:b1,b:b0,...
-# 注意 A 是 1、B 是 0（和常见的 Xbox 顺序相反）
+#   190000004b4800000111000000010000,retrogame_joypad,a:b1,b:b0,...,back:b8,start:b9,...
+# 注意 A 是 1、B 是 0（和常见的 Xbox 顺序相反）；Start 是 9（Select/Back 是 8）
 BTN_A = 1
 BTN_B = 0
 BTN_Y = 3
 BTN_X = 2
+BTN_START = 9
 
 
 def _joy_evdev_path():
@@ -666,7 +814,23 @@ def main():
         awake_until = (time.time() + awake_limit) if awake_on else 0.0
     awake_touch_ts = 0.0
     awake_sel = 0                # 弹窗里当前高亮的倒计时选项下标（方向键移动）
-    modal = None                 # None | "awake_on"
+    modal = None                 # None | "awake_on" | "update"
+    update_state = "idle"        # idle | checking | latest | found | error
+    update_latest = ""
+    update_auto = True
+    update_prompted = False
+    # 掌机内更新下载/安装状态（复用本机商店接口，下载源与网页端一致：gh-proxy → ghfast → 直连）
+    su = {
+        "state": "idle",         # idle | starting | downloading | installing | done | error
+        "ver": "",
+        "pct": 0.0,
+        "done": 0,
+        "total": 0,
+        "source": "",
+        "msg": "",
+        "err": "",
+        "result": "",
+    }
     cancel_arm_until = 0.0
     toast_text = ""
     toast_until = 0.0
@@ -820,6 +984,162 @@ def main():
         if off and awake_on:
             awake_off("manual")
         modal = None
+
+    def start_update_check(auto=True):
+        """后台检查 GitHub 最新 Release；只更新状态，弹窗/提示由主循环统一处理。"""
+        nonlocal update_state, update_latest, update_auto, update_prompted
+        if su["state"] in ("starting", "downloading", "installing"):
+            if not auto:
+                set_toast("正在更新，请稍候…", 2.0)
+            return
+        if update_state == "checking":
+            if not auto:
+                set_toast("正在检查更新…", 2.0)
+            return
+        update_state = "checking"
+        update_auto = bool(auto)
+        update_latest = ""
+        update_prompted = False
+        su.update({"state": "idle", "ver": "", "pct": 0.0, "done": 0, "total": 0,
+                   "source": "", "msg": "", "err": "", "result": ""})
+        if not auto:
+            set_toast("正在检查更新…", 3.0)
+
+        def _work():
+            nonlocal update_state, update_latest
+            try:
+                latest = _latest_release_version()
+            except Exception:
+                log("update check exception:\n" + traceback.format_exc())
+                latest = ""
+            if latest and _is_newer_version(latest, VERSION):
+                update_latest = _norm_ver(latest)
+                update_state = "found"
+                log("update check: found %s (current %s)" % (update_latest, VERSION))
+            elif latest:
+                update_latest = _norm_ver(latest)
+                update_state = "latest"
+                log("update check: latest %s (current %s)" % (update_latest, VERSION))
+            else:
+                update_state = "error"
+                log("update check: failed (no release info)")
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def su_active():
+        return su["state"] in ("starting", "downloading", "installing")
+
+    def close_update_modal():
+        nonlocal modal
+        modal = None
+        if su["state"] in ("error", "done"):
+            su.update({"state": "idle", "ver": "", "pct": 0.0, "done": 0, "total": 0,
+                       "source": "", "msg": "", "err": "", "result": ""})
+
+    def start_self_update():
+        nonlocal modal, update_prompted
+        if su_active():
+            return
+        want = _norm_ver(update_latest)
+        if not want or not _is_newer_version(want, VERSION):
+            set_toast("当前没有可安装的新版本", 2.5)
+            return
+        if not running():
+            su.update({"state": "error", "ver": want, "pct": 0.0, "done": 0, "total": 0,
+                       "source": "", "msg": "", "err": "服务未运行，请先按 A 开启服务后再更新",
+                       "result": ""})
+            return
+        update_prompted = True
+        su.update({"state": "starting", "ver": want, "pct": 0.0, "done": 0, "total": 0,
+                   "source": "", "msg": "正在启动更新任务…", "err": "", "result": ""})
+        log("self-update: start v%s (current v%s)" % (want, VERSION))
+
+        def _work():
+            def _fail(msg):
+                su.update({"state": "error", "err": str(msg or "更新失败")})
+                log("self-update: fail %s" % msg)
+
+            try:
+                r = _local_store_json("/api/store/run?action=update&id=cananafilemanager", timeout=12)
+            except Exception as e:
+                _fail("无法连接本机服务，请确认 CFM 服务正在运行（%s）" % e)
+                return
+            if not isinstance(r, dict) or not r.get("ok"):
+                _fail((r or {}).get("error") if isinstance(r, dict) else "更新任务启动失败")
+                return
+            t0 = time.time()
+            while time.time() - t0 < 600:
+                time.sleep(0.3)
+                try:
+                    j = _local_store_json("/api/store/job", timeout=5)
+                except Exception:
+                    continue
+                job = j.get("job") if isinstance(j, dict) else None
+                if not isinstance(job, dict):
+                    continue
+                st = job.get("state") or ""
+                stage = job.get("stage") or ""
+                dl = job.get("dl") if isinstance(job.get("dl"), dict) else {}
+                if st == "running":
+                    if stage == "apply":
+                        su["state"] = "installing"
+                        su["pct"] = 100.0
+                        su["msg"] = "校验并安装更新…"
+                    elif stage == "download" or dl.get("active"):
+                        su["state"] = "downloading"
+                        try:
+                            su["pct"] = max(0.0, min(100.0, float(dl.get("pct") or 0.0)))
+                        except (TypeError, ValueError):
+                            su["pct"] = 0.0
+                        try:
+                            su["done"] = int(dl.get("done") or 0)
+                            su["total"] = int(dl.get("total") or 0)
+                        except (TypeError, ValueError):
+                            su["done"], su["total"] = 0, 0
+                        su["source"] = str(dl.get("source") or "")
+                        su["msg"] = "正在下载更新（镜像优先）…"
+                    else:
+                        su["state"] = "starting"
+                        su["msg"] = "正在检查版本并准备镜像下载…"
+                elif st == "done":
+                    result = str(job.get("result") or "")
+                    log("self-update: job done %r" % result)
+                    disk = _installed_disk_version(_HERE)
+                    if disk and _norm_ver(disk) != want:
+                        _fail("更新未生效（磁盘上仍为 v%s）" % disk)
+                        return
+                    su["state"] = "installing"
+                    su["pct"] = 100.0
+                    su["msg"] = "正在重启服务…"
+                    ok, err = _restart_cfm_service()
+                    if not ok:
+                        _fail("更新已安装，但服务重启失败：%s" % (err or "请重新打开 CFM"))
+                        return
+                    su.update({"state": "done", "pct": 100.0, "msg": "更新完成",
+                               "result": result or ("已更新到 " + want)})
+                    log("self-update: done v%s" % want)
+                    return
+                elif st in ("fail", "canceled"):
+                    _fail(job.get("error") or job.get("result") or ("更新任务已取消" if st == "canceled" else "更新失败"))
+                    return
+            _fail("更新超时，请检查网络后重试")
+
+        threading.Thread(target=_work, daemon=True).start()
+
+    def manual_update_check():
+        nonlocal modal, update_prompted, update_auto
+        if su_active():
+            set_toast("正在更新，请稍候…", 2.0)
+            return
+        if update_state == "found" and update_latest:
+            update_prompted = True
+            modal = "update"
+            return
+        if update_state == "checking":
+            update_auto = False      # 用户手动点了：出结果后用 toast 告知「已是最新 / 失败」
+            set_toast("正在检查更新…", 2.0)
+            return
+        start_update_check(auto=False)
 
     def refresh_hud(now):
         nonlocal hud, done_key, hud_active, hud_active_ts, hud_hold_until
@@ -1025,6 +1345,71 @@ def main():
     def _modal(T_):
         rect, box, text, fit, tw = T_
         P = PAL
+        if modal == "update":
+            rect(0, 0, 640, 480, (8, 10, 18), 182)
+            box(64, 66, 512, 348, P["CARD"], P["GOLD"], 3)
+            box(80, 82, 480, 44, P["GOLD_D"], P["GOLD"], 2)
+            if su_active():
+                st = su["state"]
+                text(fmed, "正在安装更新" if st == "installing" else "正在下载更新",
+                     320, 90, P["GOLD"], center=True)
+                text(fbig, "v" + (su["ver"] or update_latest or "?"), 320, 142, P["GOLD"], center=True)
+                pct = max(0.0, min(100.0, float(su["pct"] or 0.0)))
+                text(fsmall, fit(fsmall, su["msg"] or "正在准备更新…", 470),
+                     320, 194, P["BODY"], center=True)
+                box(100, 230, 440, 26, P["PANEL2"], P["BORDER"], 1)
+                fw = int(436 * pct / 100.0)
+                if fw > 0:
+                    rect(102, 232, fw, 22, P["GOLD"] if st != "installing" else P["TEAL"])
+                pct_txt = "%d%%" % int(round(pct))
+                if su["total"] > 0:
+                    det = "%s · %s / %s" % (pct_txt, fmt_size(su["done"]), fmt_size(su["total"]))
+                else:
+                    det = pct_txt + ((" · " + fmt_size(su["done"])) if su["done"] > 0 else "")
+                if su["source"]:
+                    det += " · " + su["source"]
+                text(fsmall, fit(fsmall, det or "准备中…", 470), 320, 268, P["BODY"], center=True)
+                text(fsmall, fit(fsmall, "下载源与网页端一致：gh-proxy → ghfast → 直连", 470),
+                     320, 304, P["DIM"], center=True)
+                text(fsmall, "请保持掌机开机，不要关闭菜单", 320, 332, P["GRAY"], center=True)
+                return
+            if su["state"] == "done":
+                text(fmed, "更新完成", 320, 90, P["GREEN"], center=True)
+                text(fbig, "v" + (su["ver"] or update_latest or "?"), 320, 142, P["GREEN"], center=True)
+                text(fsmall, fit(fsmall, "新版本已安装，后台服务已重启", 470),
+                     320, 198, P["BODY"], center=True)
+                text(fsmall, fit(fsmall, "请退出菜单后重新打开 CFM 使用新版本", 470),
+                     320, 228, P["GRAY"], center=True)
+                box(220, 310, 200, 50, P["GOLD"], P["GOLD"], 2)
+                text(fmed, "退出菜单", 320, 321, P["INK"], center=True)
+                text(fsmall, "按 A / B / Enter 也可退出", 320, 372, P["DIM"], center=True)
+                return
+            if su["state"] == "error":
+                text(fmed, "更新失败", 320, 90, P["RED"], center=True)
+                text(fsmall, fit(fsmall, su["err"] or "下载或安装失败，请稍后重试", 470),
+                     320, 148, P["BODY"], center=True)
+                text(fsmall, "下载源与网页端一致：优先 gh-proxy / ghfast 镜像", 320, 190, P["GRAY"], center=True)
+                text(fsmall, "请检查网络后重试，或稍后再检查更新", 320, 218, P["DIM"], center=True)
+                box(104, 316, 204, 50, P["GOLD"], P["GOLD"], 2)
+                text(fmed, "重试", 206, 327, P["INK"], center=True)
+                box(332, 316, 204, 50, P["PANEL2"], P["BORDER"], 2)
+                text(fmed, "关闭", 434, 327, P["BODY"], center=True)
+                return
+            # 确认更新
+            text(fmed, "发现新版本", 320, 90, P["GOLD"], center=True)
+            text(fbig, "v" + (update_latest or "?"), 320, 142, P["GOLD"], center=True)
+            text(fsmall, fit(fsmall, "当前版本：v" + VERSION, 460),
+                 320, 198, P["BODY"], center=True)
+            text(fsmall, fit(fsmall, "下载与网页端一致：优先 gh-proxy / ghfast 镜像", 470),
+                 320, 236, P["GRAY"], center=True)
+            text(fsmall, fit(fsmall, "下载完成后自动校验并安装，保留现有数据", 470),
+                 320, 264, P["DIM"], center=True)
+            box(104, 316, 204, 50, P["GOLD"], P["GOLD"], 2)
+            text(fmed, "立即更新", 206, 327, P["INK"], center=True)
+            box(332, 316, 204, 50, P["PANEL2"], P["BORDER"], 2)
+            text(fmed, "稍后", 434, 327, P["BODY"], center=True)
+            text(fsmall, "A 立即更新 · B 稍后", 320, 378, P["DIM"], center=True)
+            return
         rect(0, 0, 640, 480, (8, 10, 18), 182)
         box(64, 66, 512, 348, P["CARD"], P["GOLD"], 3)
         box(80, 82, 480, 44, P["GOLD_D"], P["GOLD"], 2)
@@ -1067,8 +1452,18 @@ def main():
         _bg(rect, box)
         _head(rect, box, text, "无线文件传输", batt,
               "香蕉全能管理器", fbrand or fbig)
-        # 版本号：标题右侧小字，落在标题与电量胶囊之间的空隙，不与两者重叠
-        text(fsmall, "v" + VERSION, 412, 58, P["GRAY"])
+        # 版本号 + 检查更新入口：标题右侧（电量胶囊左侧），点版本号/状态文字可手动检查
+        text(fsmall, "v" + VERSION, 300, 58, P["GRAY"])
+        if update_state == "checking":
+            _upd_lbl, _upd_col = "检查中…", P["GRAY"]
+        elif update_state == "found":
+            # 有新版本时仍保留 Start 操作提示（金色高亮），点按或按 Start 可重新打开更新弹窗
+            _upd_lbl, _upd_col = "Start 检查更新", P["GOLD"]
+        elif update_state == "latest":
+            _upd_lbl, _upd_col = "Start 检查更新", P["GREEN"]
+        else:
+            _upd_lbl, _upd_col = "Start 检查更新", P["BLUE"]
+        text(fsmall, _upd_lbl, 478, 58, _upd_col, right=True)
 
         # 服务状态 + 防休眠
         box(44, 102, 356, 50, P["PANEL"], P["TEAL"] if state_on else P["EDGE"], 2)
@@ -1371,6 +1766,29 @@ def main():
         """触摸/鼠标点击：按窗口和逻辑坐标（640×480）分发。"""
         nonlocal modal, awake_sel, cancel_arm_until, done
         if modal and wid == (bottom_wid if dual else top_wid):   # 弹窗在下屏（单屏时为唯一屏）
+            if modal == "update":
+                if su_active():
+                    note_activity(now)
+                    return
+                if su["state"] == "done":
+                    if 200 <= lx <= 440 and 300 <= ly <= 372:   # 「退出菜单」
+                        done = True
+                    note_activity(now)
+                    return
+                if su["state"] == "error":
+                    if 104 <= lx <= 308 and 310 <= ly <= 372:   # 「重试」
+                        start_self_update()
+                    elif 332 <= lx <= 536 and 310 <= ly <= 372: # 「关闭」
+                        close_update_modal()
+                    note_activity(now)
+                    return
+                if 104 <= lx <= 308 and 310 <= ly <= 372:       # 「立即更新」
+                    start_self_update()
+                    note_activity(now)
+                elif 332 <= lx <= 536 and 310 <= ly <= 372:     # 「稍后」
+                    close_update_modal()
+                    note_activity(now)
+                return
             if 192 <= ly <= 238:
                 for i, (sec, _lab) in enumerate(AW_LIMITS):
                     bx = 94 + i * 115
@@ -1423,6 +1841,9 @@ def main():
                         set_toast("再点一次「取消传输」确认", 3.5)
             return
         if (dual and wid == top_wid) or (not dual and wid == top_wid):
+            if 280 <= lx <= 482 and 42 <= ly <= 90:      # 版本号 / 检查更新（手动重查）
+                manual_update_check()
+                return
             if 400 <= ly <= 448:
                 if 44 <= lx <= 220:
                     toggle_service()
@@ -1459,6 +1880,7 @@ def main():
     done = False
     last_poll = 0.0
     last_sig = None
+    last_update_state = "idle"
     last_draw = 0.0
     last_ensure = 0.0
     reap_ts = 0.0
@@ -1478,6 +1900,9 @@ def main():
             set_toast("服务启动失败，请看 menu.log", 5.0)
         log("打开菜单自动开服务：running=%s" % state_on)
 
+    # 打开菜单时后台检查更新：发现新版本自动弹窗提示，网络失败静默（不打扰正常使用）
+    start_update_check(auto=True)
+
     try:
         while not done:
             now = time.time()
@@ -1490,7 +1915,27 @@ def main():
                     b = event.jbutton.button
                     log("joy button %d" % b)
                     if modal:
-                        if b == BTN_A:
+                        if modal == "update":
+                            if su_active():
+                                note_activity(now)
+                            elif su["state"] == "done":
+                                if b in (BTN_A, BTN_B, BTN_Y):
+                                    done = True
+                                else:
+                                    note_activity(now)
+                            elif su["state"] == "error":
+                                if b == BTN_A:
+                                    start_self_update()
+                                elif b in (BTN_B, BTN_Y):
+                                    close_update_modal()
+                                note_activity(now)
+                            else:
+                                if b == BTN_A:
+                                    start_self_update()
+                                elif b in (BTN_B, BTN_Y):
+                                    close_update_modal()
+                                note_activity(now)
+                        elif b == BTN_A:
                             modal_close(now)              # 确定
                         elif b == BTN_B:
                             modal_close(now)              # 取消（选项已即时生效）
@@ -1506,12 +1951,18 @@ def main():
                         dismiss_or_act_key("X", now)
                     elif b == BTN_B:
                         dismiss_or_act_key("B", now)
+                    elif b == BTN_START:
+                        note_activity(now)
+                        manual_update_check()
+                        log("manual update check via Start button")
                     else:
                         note_activity(now)
                 elif et == getattr(sdl2, "SDL_JOYHATMOTION", -1):
                     hv = event.jhat.value
                     if modal:
-                        if hv & sdl2.SDL_HAT_LEFT or hv & sdl2.SDL_HAT_UP:
+                        if modal == "update":
+                            note_activity(now)
+                        elif hv & sdl2.SDL_HAT_LEFT or hv & sdl2.SDL_HAT_UP:
                             modal_step(-1, now)
                         elif hv & sdl2.SDL_HAT_RIGHT or hv & sdl2.SDL_HAT_DOWN:
                             modal_step(1, now)
@@ -1520,7 +1971,26 @@ def main():
                 elif et == sdl2.SDL_KEYDOWN:
                     k = event.key.keysym.sym
                     if modal:
-                        if k in (sdl2.SDLK_LEFT, sdl2.SDLK_UP):
+                        if modal == "update":
+                            if su_active():
+                                note_activity(now)
+                            elif su["state"] == "done":
+                                if k in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE, sdl2.SDLK_ESCAPE, sdl2.SDLK_y):
+                                    done = True
+                                note_activity(now)
+                            elif su["state"] == "error":
+                                if k in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE):
+                                    start_self_update()
+                                elif k in (sdl2.SDLK_ESCAPE, sdl2.SDLK_y):
+                                    close_update_modal()
+                                note_activity(now)
+                            else:
+                                if k in (sdl2.SDLK_RETURN, sdl2.SDLK_SPACE):
+                                    start_self_update()
+                                elif k in (sdl2.SDLK_ESCAPE, sdl2.SDLK_y):
+                                    close_update_modal()
+                                note_activity(now)
+                        elif k in (sdl2.SDLK_LEFT, sdl2.SDLK_UP):
                             modal_step(-1, now)
                         elif k in (sdl2.SDLK_RIGHT, sdl2.SDLK_DOWN):
                             modal_step(1, now)
@@ -1560,12 +2030,12 @@ def main():
                             _s, _us, etyp, ecode, eval_ = struct.unpack("llHHi", raw)
                             if etyp == 1 and eval_ == 1:      # EV_KEY 按下
                                 if ecode in (0x222, 0x220):   # BTN_DPAD_LEFT / UP
-                                    if modal:
+                                    if modal and modal != "update":
                                         modal_step(-1, now)
                                     else:
                                         note_activity(now)
                                 elif ecode in (0x223, 0x221): # BTN_DPAD_RIGHT / DOWN
-                                    if modal:
+                                    if modal and modal != "update":
                                         modal_step(1, now)
                                     else:
                                         note_activity(now)
@@ -1623,7 +2093,8 @@ def main():
                         was_on = awake_on
                         sync_awake(st)
                         if was_on and not awake_on:
-                            modal = None
+                            if modal == "awake_on":
+                                modal = None
                             rsn = st.get("reason") or "off"
                             by = st.get("by") or ""
                             if rsn == "idle":
@@ -1645,6 +2116,17 @@ def main():
                     last_ensure = now
                     ensure_awake_file()
 
+            # 检查更新结果落地：自动检查发现新版时弹窗；手动检查无更新/失败用 toast 提示
+            if update_state != last_update_state:
+                last_update_state = update_state
+                if update_state == "latest" and not update_auto:
+                    set_toast("当前已是最新版本 v" + VERSION, 3.0)
+                elif update_state == "error" and not update_auto:
+                    set_toast("检查更新失败，请检查网络", 3.5)
+            if update_state == "found" and not update_prompted and modal is None:
+                update_prompted = True
+                modal = "update"
+
             # 只在画面内容变化时重画（时钟每秒、进度每 0.35 秒），外加 1 秒兜底
             hs = hud.get("state", "idle") if isinstance(hud, dict) else "idle"
             dn = hud.get("done") if isinstance(hud, dict) else None
@@ -1654,7 +2136,9 @@ def main():
                 state_on, awake_on, usb_busy, bool(usb_st.get('enabled')),
                 awake_limit,
                 (-1 if awake_limit <= 0 else int(awake_until - now)) if awake_on else -1,
-                modal, hs, vm,
+                modal, hs, vm, update_state, update_latest,
+                (su["state"], su["ver"], round(float(su["pct"] or 0.0), 1), su["done"],
+                 su["total"], su["source"], su["msg"], su["err"]) if modal == "update" else None,
                 (int(round(float(hud.get("pct", 0)))),
                  int(round(float(hud.get("tpct", hud.get("pct", 0))))),
                  int(hud.get("have", 0)),
