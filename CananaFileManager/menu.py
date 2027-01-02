@@ -81,7 +81,7 @@ def _env_port(name, default):
 HTTP_PORT = _env_port("CFM_HTTP_PORT", 8081)
 HTTPS_PORT = _env_port("CFM_HTTPS_PORT", 8444)
 HUD_URL = "http://127.0.0.1:%d" % HTTP_PORT
-VERSION = "1.3.0"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
+VERSION = "1.2.3"   # 上屏标题栏显示的版本号，与发布包/网页 server_version 保持一致
 
 # ---- 掌机端检查更新（GitHub Releases；镜像优先，直连兜底，后台线程执行不卡 UI） ----
 UPDATE_REPO = "acggxx/CananaFileManager"
