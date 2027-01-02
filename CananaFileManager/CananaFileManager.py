@@ -2591,7 +2591,7 @@ html:not(.dark) .usbbar.off{background:#f8fafc;color:#475569;border-color:#cbd5e
 html:not(.dark) .usbbar .wbadge{background:#e2e8f0;color:#334155}
 html:not(.dark) .usbbar button.sec,html:not(.dark) .usbbar a.ubtn.sec{color:#334155;border-color:#94a3b8}
 </style></head><body>
-<header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@CHEATLINK@@" title="NDS 金手指">🧪 NDS 金手指</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><a class="root" href="@@LRLINK@@" title="LinkRom在线服务">🌐 LinkRom在线服务</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
+<header><h1>🍌 香蕉全能管理器</h1><nav class="tabs"><span class="libtag">📁 文件管理</span><a class="root" href="@@LIBLINK@@" title="游戏管理">🎮 游戏管理</a><a class="root" href="@@STORELINK@@" title="商店管理">🛒 商店管理</a><a class="root" href="@@THEMELINK@@" title="主题管理">🎨 主题管理</a><a class="root" href="@@LRLINK@@" title="LinkRom在线服务">🌐 LinkRom在线服务</a></nav><span class="sp"></span><span class="hver" title="CananaFileManager v@@VERSION@@ · Power by acggxx">v@@VERSION@@ · Power by acggxx</span><button id="wk" class="wk"
  onclick="awakeToggle()" title="掌机与网页联动的防休眠开关：可选 10 / 20 / 30 分钟或 不限时倒计时">☕ 防休眠：关</button><button
  id="ap" class="wk on" onclick="adaptToggle()" title="智能调速：开启时按 TF 卡甜点位自动控速，防缓存打满掉速；关闭则不限速直接写入（便于对比测速）">⚡ 智能调速：开</button><button id="bd" class="wk" onclick="bdOpen()" title="BananaDeck 双屏副屏：兼容电脑 exe / CFM / BFM，电脑 exe 在线自动优先">🖥 BananaDeck</button><button
  id="th" class="wk" onclick="themeToggle()" title="深色 / 浅色主题切换">🌙 深色</button>@@LANGSW@@</header>
@@ -5546,7 +5546,6 @@ def render_index(root_key, rel, entries, msg="", app=False):
                .replace("@@LANGSW@@", lang_sw)
                .replace("@@HOMEHREF@@", "/?root=%s&p=" % urllib.parse.quote(root_key))
                .replace("@@LIBLINK@@", "/library?root=%s" % urllib.parse.quote(root_key))
-               .replace("@@CHEATLINK@@", "/cheats?root=%s" % urllib.parse.quote(root_key))
                .replace("@@STORELINK@@", "/store?root=%s" % urllib.parse.quote(root_key))
                .replace("@@THEMELINK@@", "/themes?root=%s" % urllib.parse.quote(root_key))
                .replace("@@LRLINK@@", "/linkrom?root=%s" % urllib.parse.quote(root_key))
@@ -6449,21 +6448,19 @@ def _bd_unify_subpage_html(text, tab, root_key):
         rq = urllib.parse.quote(root_key)
         home_u = "/?root=%s" % rq
         lib_u = "/library?root=%s" % rq
-        cheat_u = "/cheats?root=%s" % rq
         store_u = "/store?root=%s" % rq
         theme_u = "/themes?root=%s" % rq
         lrs_u = "/linkrom?root=%s" % rq
         hdr = (hdr.replace("@@VERSION@@", APP_VERSION)
                   .replace("@@LANGSW@@", "")
                   .replace("@@LIBLINK@@", lib_u)
-                  .replace("@@CHEATLINK@@", cheat_u)
                   .replace("@@STORELINK@@", store_u)
                   .replace("@@THEMELINK@@", theme_u)
                   .replace("@@LRLINK@@", lrs_u))
         hdr = hdr.replace('<span class="libtag">📁 文件管理</span>',
                           '<a class="root" href="%s" title="文件管理">📁 文件管理</a>' % home_u, 1)
         _ap_on = _ap_init_on()
-        tab_u = {"lib": lib_u, "cheat": cheat_u, "store": store_u, "theme": theme_u, "lrsvc": lrs_u}.get(tab)
+        tab_u = {"lib": lib_u, "store": store_u, "theme": theme_u, "lrsvc": lrs_u}.get(tab)
         if tab_u:
             hdr, _n = re.subn(r'<a class="root" href="%s"[^>]*>(.*?)</a>' % re.escape(tab_u),
                               lambda mm: '<span class="libtag">%s</span>' % mm.group(1), hdr, count=1)
@@ -7650,24 +7647,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
             return
 
-        # ---------- NDS 金手指管理（BananaDS / melonDS）：页面 + 扫描 / 候选 / 后台任务接口 ----------
+        # ---------- /cheats 独立页已移除：旧链接回文件管理页 ----------
         if u.path in ("/cheats", "/cheats/"):
-            if _ndscheat is None:
-                return self.send_error(404, "ndscheat module missing")
-            if root_path(root_key) is None:
-                for _k, _lz, _le, _p in ROOTS:
-                    if os.path.isdir(_p):
-                        root_key = _k
-                        break
-            try:
-                body = _bd_unify_subpage_html(_ndscheat.render_page(root_key, ROOTS), "cheat", root_key).encode("utf-8")
-            except Exception as e:
-                return self.send_error(500, "cheats render failed: %s" % e)
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
+            self.send_response(302)
+            self.send_header("Location", "/?root=%s" % urllib.parse.quote(root_key))
+            self.send_header("Content-Length", "0")
             self.end_headers()
-            self.wfile.write(body)
             return
 
         if u.path in ("/api/cheat/scan", "/api/cheat/candidates", "/api/cheat/job",

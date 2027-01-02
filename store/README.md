@@ -62,7 +62,7 @@ CananaFileManager 是纯中文独立版本：界面、文档、说明都只有�
 1.2.0 起 USB 有线内置 7.2.15-banana 内核模块并自动适配 0.8.3 与 0.8.1，不改系统目录。
 1.2.1 起修复 LinkRom 在线服务刮削队列分叉超额扣费问题，并配合服务端同日同 ROM 幂等扣费。
 1.2.2 起掌机端新增检查更新弹窗与手动重查（按掌机 Start 键或点上屏「Start 检查更新」，弹窗内可直接「立即更新」，下载复用网页端商店的镜像链路 gh-proxy → ghfast → 直连，自动安装并重启服务），网页端商店管理每次打开后首次进入自动刷新一次（同会话不重复），本地 ZIP 导入兼容两段式包并禁止把 install.sh 当启动脚本，并入国区内置应用版本识别补丁。
-1.2.3 起新增「🧪 NDS 金手指」（本地/随包 usrcheat.dat 转 BananaDS .cht、一键本地搜索并转换、libretro/系统库回退、自动修复模拟器与 .mch 冲突），文件管理工具栏「导入配置」旁新增「📥 导入NDS金手指」：从电脑/手机浏览器选择本地 usrcheat.dat 上传到卡1 /data/banana/usrcheat.dat 并自动扫描转换写入 .cht；一键备份/导入配置的金手指分组补上 retroarch/retroarch/cheats。
+1.2.3 起新增 NDS 金手指管理（入口为文件管理工具栏「📥 导入NDS金手指」，本地/随包 usrcheat.dat 转 BananaDS .cht、自动扫描转换、libretro/系统库回退、自动修复模拟器与 .mch 冲突），文件管理工具栏「导入配置」旁新增「📥 导入NDS金手指」：从电脑/手机浏览器选择本地 usrcheat.dat 上传到卡1 /data/banana/usrcheat.dat 并自动扫描转换写入 .cht；一键备份/导入配置的金手指分组补上 retroarch/retroarch/cheats。
 完整功能说明见
 [CananaFileManager/README.md](CananaFileManager/README.md) 与根目录 [README.md](README.md)。
 

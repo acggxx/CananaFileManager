@@ -28,7 +28,7 @@ CananaFileManager 1.2.3 —— 直接放根目录版（CFM 纯中文独立版）
    防休眠倒计时可选 10 / 20 / 30 分钟或 不限时，弹窗在下屏、方向键+A/B/Y 可操作，掌机端与网页端开关联动。
 
 1.2.3 更新（基于 1.2.2）
-- 新增「🧪 NDS 金手指」页：自动扫描卡1/卡2 的 roms/nds（及别名子目录）NDS ROM；支持本地 usrcheat.dat（R4 CheatCode，随包附带 CananaFileManager/usrcheat.dat；卡上放 /data/banana/usrcheat.dat 可覆盖，找不到再回退 /data/drastic/usrcheat.dat）——按 ROM 头部 4 位游戏编号 + 标题/地区/汉化版本匹配 6268 个游戏、47 万余条代码，直接转成 BananaDS 的 .cht 格式写入对应 ROM 路径；页面「⚡ 一键本地搜索并转换」会自动搜索两张卡 roms 内的全部 NDS ROM、匹配本地库并直接把 .cht 转换写入 /data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/；同时匹配 libretro-database 金手指（精确同名 → 去标签地区 → 中文名经 media_index 中英别名 → 模糊匹配），优先用系统自带 /usr/share/libretro/cheats/Nintendo - Nintendo DS，缺失时经 GitHub 镜像在线下载。
+- 新增 NDS 金手指管理（入口：文件管理工具栏「📥 导入NDS金手指」）：自动扫描卡1/卡2 的 roms/nds（及别名子目录）NDS ROM；支持本地 usrcheat.dat（R4 CheatCode，随包附带 CananaFileManager/usrcheat.dat；卡上放 /data/banana/usrcheat.dat 可覆盖，找不到再回退 /data/drastic/usrcheat.dat）——按 ROM 头部 4 位游戏编号 + 标题/地区/汉化版本匹配 6268 个游戏、47 万余条代码，直接转成 BananaDS 的 .cht 格式写入对应 ROM 路径；导入后会扫描并自动搜索两张卡 roms 内的全部 NDS ROM、匹配本地库并直接把 .cht 转换写入 /data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/；同时匹配 libretro-database 金手指（精确同名 → 去标签地区 → 中文名经 media_index 中英别名 → 模糊匹配），优先用系统自带 /usr/share/libretro/cheats/Nintendo - Nintendo DS，缺失时经 GitHub 镜像在线下载。
 - 金手指写入 BananaDS 实际读取的 /data/retroarch/retroarch/cheats/Nintendo - Nintendo DS/<ROM名>.cht，精确同名保证命中，并避开系统库同名改版 .cht 抢匹配；「一键安装全部匹配」优先用本地 usrcheat.dat 转换写入，本地没有匹配到的再用 libretro / 系统库，仍缺失本地 .cht 时才连接网络下载；支持候选选择、批量安装、后台进度与停止。
 - 修复金手指不生效的三个原因：① 默认模拟器 SuperDrastic（DraStic 不读 .cht）可一键切默认或单游戏为 BananaDS；② /data/bananads/cheats/<游戏名>.mch 优先于 .cht，可自动备份为 .mch.bak 并移除；③ 中文 ROM 名对不上英文金手指名。
 - 一键备份/导入配置的金手指分组补上 retroarch/retroarch/cheats，导入时正确归类恢复。
